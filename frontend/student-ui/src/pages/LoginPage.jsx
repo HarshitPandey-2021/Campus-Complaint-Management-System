@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { loginApi } from "../api.js";
 import PasswordInput from "../components/common/PasswordInput.jsx";
+import AuthLayout from "../components/common/AuthLayout.jsx";
+import { labelCls, inputCls, pwdInputCls, btnCls, errorCls } from "../utils/authStyles";
 
 const ADMIN_APP_URL =
   import.meta.env.VITE_ADMIN_APP_URL || "http://localhost:5173";
@@ -10,10 +12,7 @@ const USER_APP_URL =
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
 
 export default function LoginPage() {
-  const [form, setForm] = useState({
-    email: "",
-    password: "",
-  });
+  const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +29,6 @@ export default function LoginPage() {
       user,
       timestamp: Date.now(),
     };
-
     const encoded = encodeURIComponent(JSON.stringify(payload));
     const base = USER_APP_URL.replace(/\/+$/, "");
     return `${base}/?auth=${encoded}`;
@@ -80,9 +78,7 @@ export default function LoginPage() {
         }
 
         const { code } = await codeResp.json();
-
-        const adminUrl = `${ADMIN_APP_URL}?code=${code}`;
-        window.location.href = adminUrl;
+        window.location.href = `${ADMIN_APP_URL}?code=${code}`;
         return;
       }
 
@@ -94,8 +90,7 @@ export default function LoginPage() {
           role: user.role,
           roll: user.roll || null,
         };
-        const url = buildUserAuthUrl(token, refreshToken || null, studentUser);
-        window.location.href = url;
+        window.location.href = buildUserAuthUrl(token, refreshToken || null, studentUser);
         return;
       }
 
@@ -108,92 +103,69 @@ export default function LoginPage() {
   }
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center px-4"
-      style={{
-        background:
-          "linear-gradient(135deg, rgba(192,38,211,0.15), rgba(14,165,233,0.12), rgba(0,128,128,0.10))",
-      }}
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Sign in to lodge a complaint or follow its status."
+      footer={
+        <>
+          New user?{" "}
+          <Link to="/signup" className="font-semibold text-[var(--primary)] hover:underline">
+            Create an account
+          </Link>
+        </>
+      }
     >
-      <div
-        className="p-8 rounded-2xl shadow-xl w-full max-w-md backdrop-blur-md"
-        style={{
-          background:
-            "linear-gradient(180deg, rgba(255,255,255,0.85), rgba(255,255,255,0.75))",
-        }}
-      >
-        <h2
-          className="text-3xl font-bold text-center mb-6"
-          style={{
-            background: "linear-gradient(90deg,#c026d3,#0ea5e9,#008080)",
-            WebkitBackgroundClip: "text",
-            color: "transparent",
-          }}
-        >
-          Login
-        </h2>
+      {error && <div role="alert" className={errorCls}>{error}</div>}
 
-        {error && (
-          <div className="bg-red-50 border border-red-300 text-red-700 px-4 py-3 rounded-lg mb-4 text-center">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleLogin} className="space-y-4 text-gray-800">
+      <form onSubmit={handleLogin} className="space-y-4">
+        <div>
+          <label htmlFor="email" className={labelCls}>Email</label>
           <input
+            id="email"
             name="email"
             type="email"
-            placeholder="Email"
-            className="w-full border px-3 py-2 rounded-lg focus:ring-2 focus:ring-[#c026d3] outline-none"
+            placeholder="Enter your email address"
+            className={inputCls}
             onChange={handleChange}
             value={form.email}
             required
             disabled={loading}
+            autoComplete="email"
           />
+        </div>
 
+        <div>
+          <label htmlFor="password" className={labelCls}>Password</label>
           <PasswordInput
             name="password"
-            placeholder="Password"
+            placeholder="Enter your password"
             value={form.password}
             onChange={handleChange}
             disabled={loading}
             required
-            className="mt-1"
+            inputClassName={pwdInputCls}
           />
+          <div className="mt-2 text-right">
+            <Link to="/forgot-password" className="text-sm font-semibold text-[var(--primary)] hover:underline">
+              Forgot password?
+            </Link>
+          </div>
+        </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full text-white py-2 rounded-lg font-semibold shadow-lg transition transform hover:scale-[1.02] disabled:opacity-60 disabled:cursor-not-allowed disabled:transform-none"
-            style={{
-              background: "linear-gradient(90deg,#c026d3,#0ea5e9,#008080)",
-            }}
-          >
-            {loading ? "Logging in..." : "Login"}
-          </button>
-        </form>
-
-        <p className="text-center text-gray-700 mt-3">
-          <Link
-            to="/forgot-password"
-            className="font-semibold hover:underline"
-            style={{ color: "#0ea5e9" }}
-          >
-            Forgot password?
-          </Link>
-        </p>
-
-        <p className="text-center text-gray-700 mt-4">
-          New user?{" "}
-          <Link
-            to="/signup"
-            className="font-semibold hover:underline"
-            style={{ color: "#c026d3" }}
-          >
-            Create an account
-          </Link>
-        </p>
-      </div>
-    </div>
+        <button type="submit" disabled={loading} className={btnCls}>
+          {loading ? (
+            <span className="flex items-center justify-center gap-2">
+              <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              Logging in...
+            </span>
+          ) : (
+            "Login"
+          )}
+        </button>
+      </form>
+    </AuthLayout>
   );
 }

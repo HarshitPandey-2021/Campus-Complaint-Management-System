@@ -1,302 +1,546 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/common/NavBar";
-import { useNavigate } from "react-router-dom";
-import { FileText, Search, ShieldCheck, CheckCircle, Star } from "lucide-react";
-import { getLandingStatsApi } from "../api";
+import { Reveal, CountUp, useInView } from "../components/common/Motion";
+import {
+  FileText, Search, Lock, EyeOff, UserCheck, ShieldCheck, Star, ArrowRight,
+  CheckCircle2, Clock, Building2, FlaskConical, GraduationCap, Library,
+  Landmark, MessageSquare, ChevronDown, Route, Inbox,
+} from "lucide-react";
+
+const serif = "font-['Playfair_Display',serif]";
+
+const typed = ["hostel", "laboratory", "classroom", "library", "campus"];
+
+const trust = [
+  { title: "One written record", desc: "No chats or forwards. The office works from one record.", icon: FileText },
+  { title: "Live status", desc: "Received, in review or closed. Check it any time.", icon: Search },
+  { title: "Anonymous option", desc: "Your name stays off the office view.", icon: EyeOff },
+  { title: "Routed to the section", desc: "Goes to the concerned office, not a general inbox.", icon: Route },
+];
+
+const categories = [
+  { label: "Hostel", icon: Building2 },
+  { label: "Laboratory", icon: FlaskConical },
+  { label: "Classroom", icon: GraduationCap },
+  { label: "Library", icon: Library },
+  { label: "Administration", icon: Landmark },
+  { label: "Other", icon: MessageSquare },
+];
+
+const flow = [
+  { step: "01", title: "Sign in", text: "Use your student account so the complaint is tied to a real campus user.", icon: UserCheck },
+  { step: "02", title: "Choose how to send", text: "With your name, or anonymous so the office does not see it.", icon: EyeOff },
+  { step: "03", title: "Submit details", text: "Say what happened, where, and what needs fixing.", icon: FileText },
+  { step: "04", title: "Office reviews", text: "It reaches the concerned section, which updates the status.", icon: ShieldCheck },
+  { step: "05", title: "You follow it", text: "Watch it on your dashboard until it is marked closed.", icon: CheckCircle2 },
+];
+
+const statuses = [
+  { t: "Received", d: "Complaint recorded", icon: Inbox },
+  { t: "In review", d: "Concerned section is looking at it", icon: Clock },
+  { t: "Closed", d: "Marked closed by the office", icon: CheckCircle2 },
+];
+
+const stats = [
+  { to: 5, suffix: "", label: "Steps from form to closure" },
+  { to: 3, suffix: "", label: "Clear statuses to track" },
+  { to: 6, suffix: "", label: "Complaint categories" },
+  { to: 0, suffix: "", label: "Names shown on anonymous complaints" },
+];
+
+const faqs = [
+  { q: "Can the office see my name if I send anonymously?", a: "No. The handling section sees the issue, not your name. You still sign in, so the complaint stays on your own dashboard and you can follow its status." },
+  { q: "Who can use this portal?", a: "Students of the Faculty of Engineering and Technology, University of Lucknow, with a student account." },
+  { q: "What makes a complaint get acted on?", a: "A clear note: what happened, where, when, and what you want fixed. Vague notes are harder for the office to act on." },
+  { q: "How do I know my complaint was received?", a: "Every complaint gets a status. Open your dashboard to see whether it is received, in review or closed." },
+  { q: "Is anonymous meant for any kind of message?", a: "Anonymous is for fair reports. Blank or abusive complaints are not what it is for." },
+];
+
+// Add REAL student feedback here (with permission). Section stays hidden while empty.
+// Example: { name: "Name", meta: "B.Tech, 3rd year", stars: 4, msg: "..." }
+const testimonials = [];
+
+function useTypewriter(words, speed = 90, pause = 1300) {
+  const [text, setText] = useState("");
+  const [i, setI] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const word = words[i % words.length];
+    let t;
+    if (!deleting && text === word) {
+      t = setTimeout(() => setDeleting(true), pause);
+    } else if (deleting && text === "") {
+      setDeleting(false);
+      setI((n) => n + 1);
+    } else {
+      t = setTimeout(
+        () => setText(deleting ? word.slice(0, text.length - 1) : word.slice(0, text.length + 1)),
+        deleting ? speed / 2 : speed
+      );
+    }
+    return () => clearTimeout(t);
+  }, [text, deleting, i, words, speed, pause]);
+
+  return text;
+}
+
+function tiltMove(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width - 0.5;
+  const y = (e.clientY - r.top) / r.height - 0.5;
+  e.currentTarget.style.transform = `perspective(900px) rotateY(${x * 10}deg) rotateX(${-y * 10}deg)`;
+}
+function tiltLeave(e) {
+  e.currentTarget.style.transform = "perspective(900px) rotateY(0deg) rotateX(0deg)";
+}
+
+function FaqItem({ q, a, open, onToggle }) {
+  return (
+    <div className={`bg-white border rounded-xl transition-all ${open ? "border-[var(--primary)]/40 shadow-md" : "border-[var(--border)]"}`}>
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        className="w-full flex items-center justify-between gap-4 text-left px-5 py-4 font-semibold text-[var(--text)]"
+      >
+        {q}
+        <ChevronDown className={`w-5 h-5 shrink-0 text-[var(--primary)] transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
+      </button>
+      <div className={`grid transition-all duration-300 ease-out ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+        <div className="overflow-hidden">
+          <p className="px-5 pb-4 text-sm text-[var(--text-muted)] leading-relaxed">{a}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function LandingPage() {
   const navigate = useNavigate();
-  const [stats, setStats] = useState({
-    resolved: "1200+",
-    responseTime: "24 Hrs",
-    satisfaction: "95%",
-    loading: true
-  });
+  const heroRef = useRef(null);
+  const word = useTypewriter(typed);
+  const [status, setStatus] = useState(0);
+  const [anon, setAnon] = useState(true);
+  const touched = useRef(false);
+  const [openFaq, setOpenFaq] = useState(0);
+  const [flowRef, flowInView] = useInView(0.25);
 
   useEffect(() => {
-    // Update page title
     document.title = "Campus Grievance Portal | University of Lucknow";
-    
-    // Fetch dynamic stats
-    fetchStats();
-    
-    // Smooth reveal on scroll
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("opacity-100");
-            entry.target.classList.remove("opacity-0");
-          }
-        });
-      },
-      { threshold: 0.1 }
-    );
-
-    document.querySelectorAll(".animate-on-scroll").forEach((element) => {
-      element.classList.add("opacity-0", "transition-opacity", "duration-700");
-      observer.observe(element);
-    });
-
-    return () => observer.disconnect();
   }, []);
 
-  // Fetch real stats from backend
-  const fetchStats = async () => {
-    try {
-      const data = await getLandingStatsApi();
-      setStats({
-        resolved: `${data.totalResolved}+`,
-        responseTime: data.avgResponseTime,
-        satisfaction: `${data.satisfactionRate}%`,
-        loading: false
-      });
-    } catch (error) {
-      console.error('Failed to fetch stats:', error);
-      // Keep fallback values
-      setStats({
-        resolved: "1200+",
-        responseTime: "24 Hrs",
-        satisfaction: "95%",
-        loading: false
-      });
-    }
+  useEffect(() => {
+    const id = setInterval(() => setStatus((s) => (s + 1) % statuses.length), 2400);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!touched.current) setAnon((a) => !a);
+    }, 3200);
+    return () => clearInterval(id);
+  }, []);
+
+  const onHeroMove = (e) => {
+    const el = heroRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    el.style.setProperty("--my", `${e.clientY - r.top}px`);
   };
 
   return (
-    <div className="bg-gray-50">
+    <div className="bg-[var(--background)] min-h-screen overflow-x-hidden">
       <Navbar />
 
-      {/* HERO SECTION */}
+      {/* HERO */}
       <section
-        className="relative bg-cover bg-center h-[75vh] flex flex-col justify-center items-center text-center"
-        style={{
-          backgroundImage:
-            "url('https://www.lkouniv.ac.in/site/writereaddata/HomePage/Header/H_202403191545264198.jpg')",
-          marginTop: "-1px"
-        }}
+        ref={heroRef}
+        onMouseMove={onHeroMove}
+        className="relative bg-cover bg-center"
+        style={{ backgroundImage: "url('https://www.lkouniv.ac.in/site/writereaddata/HomePage/Header/H_202403191545264198.jpg')" }}
       >
-        <div className="bg-gradient-to-b from-black/60 via-black/50 to-black/40 absolute inset-0" />
-        <div className="relative z-10 text-white px-4 space-y-6 animate-on-scroll">
-          <h1 className="text-5xl md:text-6xl font-extrabold mb-4 drop-shadow-2xl leading-tight">
-            Campus Grievance <span className="text-yellow-400">Redressal</span> Portal
-          </h1>
+        <div className="absolute inset-0 bg-gradient-to-br from-[#580018]/95 via-[#800020]/88 to-[#001F65]/92 anim-gradient" />
+        <div className="absolute -top-24 -left-24 h-96 w-96 rounded-full bg-[#DD8701]/30 blur-3xl anim-blob" />
+        <div className="absolute bottom-0 right-0 h-[28rem] w-[28rem] rounded-full bg-[#2f55c9]/30 blur-3xl anim-blob-slow" />
+        <div
+          className="absolute inset-0 opacity-[0.07]"
+          style={{ backgroundImage: "radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)", backgroundSize: "22px 22px" }}
+        />
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{ background: "radial-gradient(420px circle at var(--mx, 70%) var(--my, 30%), rgba(242,189,85,.18), transparent 60%)" }}
+        />
 
-          <p className="text-xl md:text-2xl mb-8 font-light max-w-3xl mx-auto leading-relaxed">
-            A transparent, responsive and student-centric system empowering students to raise and track concerns.
-          </p>
+        <div className="relative z-10 max-w-6xl mx-auto px-6 pt-16 pb-36 md:pt-24 md:pb-44 grid lg:grid-cols-2 gap-12 items-center">
+          <div className="text-white">
+            <Reveal>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs tracking-[0.14em] uppercase text-[#F2BD55]">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inset-0 rounded-full bg-[#F2BD55] anim-ring" />
+                  <span className="relative h-2 w-2 rounded-full bg-[#F2BD55]" />
+                </span>
+                Faculty of Engineering and Technology
+              </span>
+            </Reveal>
+            <Reveal delay={100}>
+              <h1 className={`mt-5 text-4xl md:text-6xl font-bold leading-[1.1] text-white ${serif}`}>
+                Your voice,
+                <br />
+                <span className="text-[#F2BD55]">on record.</span>
+              </h1>
+            </Reveal>
+            <Reveal delay={200}>
+              <p className="mt-5 text-lg md:text-xl text-white/90 h-8">
+                Report a{" "}
+                <span className="font-semibold text-[#F2BD55] border-b-2 border-[#F2BD55]/50">
+                  {word}
+                  <span className="anim-caret">|</span>
+                </span>{" "}
+                issue
+              </p>
+            </Reveal>
+            <Reveal delay={300}>
+              <p className="mt-3 max-w-lg text-base text-white/80 leading-relaxed">
+                Raise a campus complaint with your name or anonymously, and follow it until the office closes it.
+              </p>
+            </Reveal>
+            <Reveal delay={400}>
+              <div className="mt-8 flex flex-col sm:flex-row gap-3">
+                <button
+                  onClick={() => navigate("/login")}
+                  className="btn-shine inline-flex items-center justify-center gap-2 bg-[var(--accent)] text-white px-7 py-3 font-semibold rounded-full shadow-lg hover:brightness-110 hover:-translate-y-0.5 transition group"
+                >
+                  Report a complaint
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </button>
+                <a
+                  href="#how-it-flows"
+                  className="inline-flex items-center justify-center border border-white/60 text-white px-7 py-3 font-semibold rounded-full hover:bg-white/10 transition"
+                >
+                  See how it works
+                </a>
+              </div>
+            </Reveal>
+          </div>
 
-          <button
-            onClick={() => navigate("/login")}
-            className="bg-yellow-400 text-gray-900 px-8 py-4 text-lg font-bold rounded-full shadow-2xl hover:bg-yellow-300 hover:scale-105 transition-all duration-300"
-          >
-            Report & Track Complaints →
-          </button>
+          {/* live status card */}
+          <Reveal variant="right" delay={250} className="hidden lg:block">
+            <div className="anim-float">
+              <div
+                onMouseMove={tiltMove}
+                onMouseLeave={tiltLeave}
+                className="relative mx-auto max-w-sm transition-transform duration-200 ease-out"
+              >
+                <div className="absolute -inset-4 rounded-3xl bg-white/15 blur-2xl" />
+                <div className="relative rounded-2xl bg-white shadow-2xl p-6">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--text-light)]">Sample view</span>
+                    <span
+                      key={status}
+                      className={`animate-scaleIn inline-flex items-center gap-1 rounded-full text-xs font-semibold px-2.5 py-1 ${
+                        status === 2
+                          ? "bg-[var(--success-light)] text-[var(--success)]"
+                          : status === 1
+                          ? "bg-[var(--warning-light)] text-[var(--warning)]"
+                          : "bg-[var(--secondary-light)] text-[var(--secondary)]"
+                      }`}
+                    >
+                      {statuses[status].t}
+                    </span>
+                  </div>
+                  <h3 className={`mt-3 text-lg font-bold text-[var(--text)] ${serif}`}>Ceiling fan not working</h3>
+                  <p className="text-xs text-[var(--text-muted)]">Hostel · Sent anonymously</p>
+
+                  <ol className="mt-5 space-y-0">
+                    {statuses.map((s, idx) => {
+                      const done = idx < status;
+                      const current = idx === status;
+                      const Icon = s.icon;
+                      return (
+                        <li key={s.t} className="relative flex items-start gap-3 pb-5 last:pb-0">
+                          {idx < statuses.length - 1 && (
+                            <span className="absolute left-[11px] top-6 bottom-0 w-0.5 bg-gray-200">
+                              <span
+                                className="block w-full bg-[var(--success)] transition-all duration-700"
+                                style={{ height: done ? "100%" : "0%" }}
+                              />
+                            </span>
+                          )}
+                          <span
+                            className={`relative mt-0.5 h-6 w-6 rounded-full flex items-center justify-center text-white shrink-0 transition-all duration-500 ${
+                              done ? "bg-[var(--success)]" : current ? "bg-[var(--accent)] scale-110" : "bg-gray-200"
+                            }`}
+                          >
+                            {current && <span className="absolute inset-0 rounded-full bg-[var(--accent)] anim-ring" />}
+                            <Icon className="relative w-3.5 h-3.5" />
+                          </span>
+                          <div>
+                            <p className={`text-sm font-semibold transition-colors ${done || current ? "text-[var(--text)]" : "text-[var(--text-light)]"}`}>{s.t}</p>
+                            <p className="text-xs text-[var(--text-muted)]">{s.d}</p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </Reveal>
         </div>
+
+        <svg className="absolute bottom-0 left-0 w-full h-10 md:h-16 text-[var(--background)]" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="currentColor" d="M0,80 L0,40 Q360,0 720,30 T1440,30 L1440,80 Z" />
+        </svg>
       </section>
 
-      {/* MAIN FEATURES */}
-      <section className="py-16 px-6 md:px-20">
-        <div className="grid md:grid-cols-3 gap-8 text-center animate-on-scroll">
-          {[
-            {
-              title: "Lodge Complaints Effortlessly",
-              desc: "Submit detailed concerns with an intuitive and student-friendly interface.",
-              icon: <FileText className="mx-auto w-14 h-14 text-pink-600 mb-4" />,
-              border: "linear-gradient(90deg,#c026d3,#ec4899,#0ea5e9,#008080) 1",
-            },
-            {
-              title: "Real-Time Status Tracking",
-              desc: "Monitor your complaint status with live updates and clear timelines.",
-              icon: <Search className="mx-auto w-14 h-14 text-teal-600 mb-4" />,
-              border: "linear-gradient(90deg,#008080,#0ea5e9,#c026d3,#ec4899) 1",
-            },
-            {
-              title: "Ensured Transparency",
-              desc: "A fair, responsible and accountable grievance redressal process.",
-              icon: <ShieldCheck className="mx-auto w-14 h-14 text-blue-700 mb-4" />,
-              border: "linear-gradient(90deg,#0ea5e9,#008080,#ec4899,#c026d3) 1",
-            },
-          ].map((card, i) => (
-            <div
-              key={i}
-              className="bg-white p-8 rounded-2xl shadow-lg hover:shadow-2xl hover:-translate-y-2 transition-all duration-300"
-              style={{ border: "3px solid transparent", backgroundClip: "padding-box", borderImage: card.border }}
-            >
-              {card.icon}
-              <h3 className="text-xl font-bold text-gray-800 mb-3">
-                {card.title}
-              </h3>
-              <p className="text-gray-600 leading-relaxed">{card.desc}</p>
-            </div>
+      {/* TRUST CARDS */}
+      <section className="max-w-6xl mx-auto px-6 -mt-20 md:-mt-24 relative z-20">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {trust.map(({ title, desc, icon: Icon }, i) => (
+            <Reveal key={title} delay={i * 90}>
+              <div className="group h-full bg-white rounded-2xl border border-[var(--border)] shadow-lg p-5 hover:-translate-y-2 hover:shadow-2xl hover:border-[var(--primary)]/40 transition-all duration-300">
+                <span className="h-11 w-11 rounded-xl bg-[var(--primary-light)] group-hover:bg-[var(--primary)] flex items-center justify-center transition-colors duration-300">
+                  <Icon className="w-5 h-5 text-[var(--primary)] group-hover:text-white transition-colors duration-300" />
+                </span>
+                <h2 className="mt-3 text-sm font-bold text-[var(--text)]">{title}</h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)] leading-snug">{desc}</p>
+              </div>
+            </Reveal>
           ))}
         </div>
       </section>
 
-      {/* HOW IT WORKS + STATS */}
-      <section className="px-6 md:px-20 py-20 bg-gray-100">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-12 items-center animate-on-scroll">
-          
-          {/* HOW IT WORKS */}
-          <div className="bg-white rounded-2xl shadow-xl p-10 border border-gray-200 hover:shadow-2xl transition-all duration-300 h-full">
-            <h2 className="text-3xl font-bold text-indigo-700 mb-8 text-center">
-              How It Works
-            </h2>
+      {/* CATEGORY TICKER */}
+      <section className="pt-16">
+        <Reveal className="text-center max-w-2xl mx-auto px-6">
+          <p className="text-xs font-bold tracking-[0.18em] uppercase text-[var(--accent)]">What can you report</p>
+          <h2 className={`mt-2 text-3xl md:text-4xl font-bold ${serif}`}>Any campus issue, one place</h2>
+        </Reveal>
+        <div className="marquee mt-8 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_10%,black_90%,transparent)]">
+          <div className="anim-marquee flex w-max gap-4 py-2">
+            {[...categories, ...categories, ...categories, ...categories].map(({ label, icon: Icon }, i) => (
+              <div
+                key={i}
+                className="flex items-center gap-3 bg-white border border-[var(--border)] rounded-full pl-3 pr-6 py-2.5 shadow-sm hover:border-[var(--primary)] hover:shadow-md transition"
+              >
+                <span className="h-9 w-9 rounded-full bg-[var(--primary-light)] flex items-center justify-center">
+                  <Icon className="w-4 h-4 text-[var(--primary)]" />
+                </span>
+                <span className="text-sm font-semibold text-[var(--text)] whitespace-nowrap">{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-            <div className="space-y-6 text-gray-700 text-lg">
-              {[
-                "Login securely using your credentials.",
-                "Submit your complaint with full details.",
-                "Track real-time updates on your dashboard.",
-                "Receive transparent notifications until resolution."
-              ].map((step, i) => (
-                <p key={i} className="flex items-start gap-3 hover:translate-x-2 transition-transform duration-200 cursor-pointer group">
-                  <CheckCircle className="w-6 h-6 text-teal-600 mt-1 flex-shrink-0 group-hover:scale-110 transition-transform" />
-                  <span className="group-hover:text-indigo-600 transition-colors">{step}</span>
-                </p>
+      {/* FLOW */}
+      <section id="how-it-flows" className="scroll-mt-24 mt-16 bg-white border-y border-[var(--border)]">
+        <div className="max-w-6xl mx-auto px-6 py-16">
+          <Reveal className="text-center max-w-2xl mx-auto">
+            <p className="text-xs font-bold tracking-[0.18em] uppercase text-[var(--accent)]">The procedure</p>
+            <h2 className={`mt-2 text-3xl md:text-4xl font-bold ${serif}`}>How a complaint moves</h2>
+            <p className="mt-3 text-sm text-[var(--text-muted)]">
+              One path from the form to a closed case. You can see the status whichever way you send it.
+            </p>
+          </Reveal>
+
+          <ol ref={flowRef} className="relative mt-14 grid sm:grid-cols-2 lg:grid-cols-5 gap-10 lg:gap-4">
+            <div className="hidden lg:block absolute top-7 left-[10%] right-[10%] h-1 rounded bg-gray-100 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[var(--primary)] via-[var(--accent)] to-[var(--secondary)] transition-all duration-[2200ms] ease-out"
+                style={{ width: flowInView ? "100%" : "0%" }}
+              />
+            </div>
+            {flow.map(({ step, title, text, icon: Icon }, i) => (
+              <Reveal as="li" key={step} variant="zoom" delay={i * 220} className="group relative text-center px-2">
+                <span className="relative mx-auto h-14 w-14 rounded-full bg-[var(--primary)] text-white flex items-center justify-center shadow-lg ring-4 ring-white group-hover:bg-[var(--secondary)] group-hover:scale-110 transition-all duration-300">
+                  <Icon className="w-6 h-6" />
+                  <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-[var(--accent)] text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
+                    {step}
+                  </span>
+                </span>
+                <h3 className="mt-4 text-base font-bold text-[var(--text)]">{title}</h3>
+                <p className="mt-1 text-sm text-[var(--text-muted)] leading-relaxed">{text}</p>
+              </Reveal>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* ANONYMOUS */}
+      <section className="relative overflow-hidden bg-gradient-to-br from-[#001F65] via-[#0a1a4d] to-[#580018] text-white anim-gradient">
+        <div className="absolute -top-20 right-0 h-80 w-80 rounded-full bg-[#DD8701]/20 blur-3xl anim-blob" />
+        <div className="absolute inset-0 opacity-[0.06]" style={{ backgroundImage: "radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)", backgroundSize: "22px 22px" }} />
+        <div className="relative max-w-6xl mx-auto px-6 py-20 grid lg:grid-cols-2 gap-12 items-center">
+          <Reveal variant="left">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-3 py-1 text-xs tracking-wider uppercase text-[#F2BD55]">
+              <Lock className="w-3.5 h-3.5" /> Anonymous complaints
+            </span>
+            <h2 className={`mt-4 text-3xl md:text-4xl font-bold text-white ${serif}`}>Send anonymous</h2>
+            <p className="mt-4 text-white/85 leading-relaxed max-w-xl">
+              Some issues are easier to report when your name is not on the complaint the office reads. Choose anonymous when
+              you submit: the handling section sees the issue, not your name. You still sign in, so the complaint stays on your
+              own dashboard and you can watch its status.
+            </p>
+            <p className="mt-3 text-sm text-white/65 max-w-xl">
+              Anonymous is for fair reports, not blank or abusive ones. Write what happened, where, and what you need fixed.
+            </p>
+            <ul className="mt-6 space-y-2.5 text-sm">
+              {["Name hidden from the office view", "Still trackable after login", "A clear description gets it acted on"].map((t) => (
+                <li key={t} className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#F2BD55] shrink-0" /> {t}
+                </li>
+              ))}
+            </ul>
+          </Reveal>
+
+          <Reveal variant="right" delay={150}>
+            <div className="rounded-3xl bg-white/10 border border-white/20 backdrop-blur p-5 md:p-6">
+              <button
+                onClick={() => {
+                  touched.current = true;
+                  setAnon((a) => !a);
+                }}
+                className="w-full flex items-center justify-between rounded-xl bg-white/10 hover:bg-white/15 px-4 py-3 transition"
+                aria-pressed={anon}
+              >
+                <span className="text-sm font-semibold">Send anonymously</span>
+                <span className={`relative h-6 w-11 rounded-full transition-colors duration-300 ${anon ? "bg-[var(--accent)]" : "bg-white/30"}`}>
+                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-300 ${anon ? "left-[22px]" : "left-0.5"}`} />
+                </span>
+              </button>
+
+              <div className="mt-4 grid sm:grid-cols-2 gap-4">
+                <div className="rounded-2xl bg-white text-[var(--text)] p-5 shadow-xl">
+                  <p className="text-[11px] font-bold tracking-wider uppercase text-[var(--primary)]">Your dashboard</p>
+                  <dl className="mt-3 space-y-2 text-sm">
+                    <div><dt className="text-xs text-[var(--text-muted)]">Complainant</dt><dd className="font-semibold">You</dd></div>
+                    <div><dt className="text-xs text-[var(--text-muted)]">Issue</dt><dd className="font-semibold">Lab component missing</dd></div>
+                    <div><dt className="text-xs text-[var(--text-muted)]">Status</dt><dd className="font-semibold text-[var(--warning)]">In review</dd></div>
+                  </dl>
+                </div>
+                <div className="rounded-2xl bg-[#0b1740]/80 border border-white/25 p-5">
+                  <p className="text-[11px] font-bold tracking-wider uppercase text-[#F2BD55]">Office view</p>
+                  <dl className="mt-3 space-y-2 text-sm">
+                    <div>
+                      <dt className="text-xs text-white/60">Complainant</dt>
+                      <dd key={String(anon)} className="animate-fadeIn font-semibold">
+                        {anon ? <span className="italic text-[#F2BD55]">Anonymous</span> : "Student name"}
+                      </dd>
+                    </div>
+                    <div><dt className="text-xs text-white/60">Issue</dt><dd className="font-semibold">Lab component missing</dd></div>
+                    <div><dt className="text-xs text-white/60">Status</dt><dd className="font-semibold">In review</dd></div>
+                  </dl>
+                </div>
+              </div>
+              <p className="mt-3 text-center text-[11px] text-white/50">Illustration. Tap the switch to compare.</p>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* STATS */}
+      <section className="bg-[var(--primary-dark)] text-white">
+        <div className="max-w-6xl mx-auto px-6 py-10 grid grid-cols-2 lg:grid-cols-4 gap-6 text-center">
+          {stats.map((s, i) => (
+            <Reveal key={s.label} delay={i * 100}>
+              <p className={`text-4xl md:text-5xl font-bold text-[#F2BD55] ${serif}`}>
+                <CountUp to={s.to} suffix={s.suffix} />
+              </p>
+              <p className="mt-1 text-xs md:text-sm text-white/75">{s.label}</p>
+            </Reveal>
+          ))}
+        </div>
+      </section>
+
+      {/* TESTIMONIALS (only when real ones exist) */}
+      {testimonials.length > 0 && (
+        <section className="bg-white border-b border-[var(--border)]">
+          <div className="max-w-6xl mx-auto px-6 py-16">
+            <Reveal><h2 className={`text-3xl font-bold text-center ${serif}`}>What students say</h2></Reveal>
+            <div className="mt-8 grid md:grid-cols-3 gap-4">
+              {testimonials.map((item, i) => (
+                <Reveal key={item.name} delay={i * 120}>
+                  <figure className="h-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-5 hover:-translate-y-1 hover:shadow-lg transition">
+                    <div className="flex gap-0.5 mb-2" aria-label={`${item.stars} out of 5`}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star key={n} className={`w-4 h-4 ${n <= item.stars ? "fill-[var(--accent)] text-[var(--accent)]" : "text-gray-300"}`} />
+                      ))}
+                    </div>
+                    <blockquote className="text-sm leading-relaxed">“{item.msg}”</blockquote>
+                    <figcaption className="mt-3 text-sm">
+                      <span className="font-semibold">{item.name}</span>
+                      <span className="block text-xs text-[var(--text-muted)]">{item.meta}</span>
+                    </figcaption>
+                  </figure>
+                </Reveal>
               ))}
             </div>
           </div>
+        </section>
+      )}
 
-          {/* QUICK INSIGHTS - NOW DYNAMIC! */}
-          <div className="bg-gradient-to-br from-indigo-600 to-purple-700 rounded-2xl shadow-2xl p-10 text-white text-center hover:scale-[1.02] transition-transform duration-300 h-full flex flex-col justify-center">
-            <h2 className="text-3xl font-bold mb-10">Quick Insights</h2>
-
-            {stats.loading ? (
-              <div className="flex justify-center items-center h-64">
-                <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-white"></div>
-              </div>
-            ) : (
-              <div className="space-y-8">
-                <div className="hover:scale-110 transition-transform duration-300 cursor-pointer">
-                  <span className="text-yellow-300 text-5xl font-extrabold block animate-pulse">
-                    {stats.resolved}
-                  </span>
-                  <p className="text-lg mt-2">Complaints Resolved</p>
-                </div>
-                <div className="hover:scale-110 transition-transform duration-300 cursor-pointer">
-                  <span className="text-green-300 text-5xl font-extrabold block animate-pulse">
-                    {stats.responseTime}
-                  </span>
-                  <p className="text-lg mt-2">Average Response Time</p>
-                </div>
-                <div className="hover:scale-110 transition-transform duration-300 cursor-pointer">
-                  <span className="text-pink-300 text-5xl font-extrabold block animate-pulse">
-                    {stats.satisfaction}
-                  </span>
-                  <p className="text-lg mt-2">Student Satisfaction</p>
-                </div>
-              </div>
-            )}
-          </div>
+      {/* FAQ */}
+      <section className="max-w-3xl mx-auto px-6 py-16">
+        <Reveal className="text-center">
+          <p className="text-xs font-bold tracking-[0.18em] uppercase text-[var(--accent)]">Good to know</p>
+          <h2 className={`mt-2 text-3xl md:text-4xl font-bold ${serif}`}>Common questions</h2>
+        </Reveal>
+        <div className="mt-8 space-y-3">
+          {faqs.map((f, i) => (
+            <Reveal key={f.q} delay={i * 70}>
+              <FaqItem q={f.q} a={f.a} open={openFaq === i} onToggle={() => setOpenFaq(openFaq === i ? -1 : i)} />
+            </Reveal>
+          ))}
         </div>
       </section>
 
-      {/* ABOUT US */}
-      <section className="px-6 md:px-20 py-20 text-center bg-white">
-        <div className="animate-on-scroll">
-          <h2 className="text-4xl font-bold mb-6 text-indigo-700">About Us</h2>
-          <p className="max-w-3xl mx-auto text-gray-700 leading-relaxed text-lg mb-12">
-            The University of Lucknow's Campus Grievance Redressal Portal is dedicated to ensuring transparency, faster processing, accountability and student empowerment through a modern and fully digital platform. We combine clear workflows, timely action, and user-friendly reporting to improve campus life for students, faculty and staff.
-          </p>
-
-          {/* TESTIMONIALS - 5 TESTIMONIALS */}
-          <h3 className="text-2xl font-semibold text-indigo-700 mb-8">
-            Student Testimonials
-          </h3>
-
-          <div className="grid md:grid-cols-3 lg:grid-cols-5 gap-6 justify-center max-w-7xl mx-auto">
-            {[
-              { name: "Priya Sharma", msg: "Extremely fast response and supportive staff!" },
-              { name: "Rahul Verma", msg: "My issue was resolved within a single day!" },
-              { name: "Anjali Singh", msg: "Very transparent and easy to use interface." },
-              { name: "Vikram Yadav", msg: "The tracking system is brilliant and simple!" },
-              { name: "Neha Gupta", msg: "Finally, a system that actually listens to students!" },
-            ].map((t, i) => (
-              <div
-                key={i}
-                className="bg-gradient-to-br from-white to-gray-50 p-6 rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 border-l-4 border-yellow-400"
-              >
-                <div className="flex gap-1 justify-center mb-3">
-                  {[...Array(5)].map((_, idx) => (
-                    <Star key={idx} className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                  ))}
-                </div>
-                <p className="italic text-gray-700 mb-3 text-sm leading-relaxed">"{t.msg}"</p>
-                <h4 className="font-bold text-indigo-700 text-sm">– {t.name}</h4>
-              </div>
-            ))}
+      {/* CTA */}
+      <section className="max-w-6xl mx-auto px-6 pb-12">
+        <Reveal variant="zoom">
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#800020] via-[#4a1040] to-[#001F65] anim-gradient text-white px-6 py-12 md:px-12 md:flex md:items-center md:justify-between gap-6 shadow-xl">
+            <div className="absolute -right-10 -top-10 h-48 w-48 rounded-full bg-[#DD8701]/30 blur-3xl anim-blob" />
+            <div className="relative">
+              <h2 className={`text-2xl md:text-3xl font-bold text-white ${serif}`}>Something on campus needs fixing?</h2>
+              <p className="mt-2 text-white/80 text-sm md:text-base">Sign in, write it down, and follow it until it is closed.</p>
+            </div>
+            <button
+              onClick={() => navigate("/login")}
+              className="btn-shine relative mt-6 md:mt-0 shrink-0 inline-flex items-center gap-2 bg-[var(--accent)] text-white px-7 py-3 font-semibold rounded-full hover:brightness-110 hover:-translate-y-0.5 transition group"
+            >
+              Report a complaint <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+            </button>
           </div>
-
-          {/* TEAM SECTION */}
-          <h3 className="text-2xl font-semibold text-indigo-700 mt-16 mb-8">
-            Our Development Team
-          </h3>
-
-          <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-12 justify-items-center max-w-6xl mx-auto">
-            {[
-              { img: "shakti", fallback: "team1", name: "Shakti", role: "Frontend & UI Design" },
-              { img: "harshit", fallback: "team2", name: "Harshit", role: "Dashboard Development" },
-              { img: "somu", fallback: "team3", name: "Somesh", role: "Backend & APIs" },
-              { img: "shiva", fallback: "team4", name: "Shiva", role: "Database & Integration" },
-            ].map((member, idx) => (
-              <div className="flex flex-col items-center group" key={idx}>
-                <div className="w-32 h-32 rounded-full overflow-hidden shadow-lg border-4 border-indigo-200 group-hover:border-indigo-500 transition-all duration-300 group-hover:scale-110">
-                  <img
-                    src={`/images/${member.img}.jpeg`}
-                    className="w-full h-full object-cover object-top"
-                    alt={member.name}
-                    onError={(e) => {
-                      e.target.onerror = null;
-                      e.target.src = `/images/${member.fallback}.jpg`;
-                    }}
-                  />
-                </div>
-                <p className="font-bold text-indigo-700 mt-4 text-lg">{member.name}</p>
-                <p className="text-gray-600 text-sm">{member.role}</p>
-              </div>
-            ))}
-          </div>
-        </div>
+        </Reveal>
       </section>
 
-      {/* CONTACT SECTION */}
-      <section className="bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-600 py-20 text-white text-center">
-        <div className="animate-on-scroll">
-          <h2 className="text-3xl font-bold mb-6">Contact Us</h2>
-          <p className="max-w-2xl mx-auto text-lg mb-10">
-            Have a concern or need help? Our support team is here to assist you!
-          </p>
-
-          <div className="flex flex-col md:flex-row justify-center items-center gap-8">
-            <div className="bg-white/20 backdrop-blur-md p-6 rounded-xl shadow-lg w-72 hover:bg-white/30 transition-all duration-300 hover:scale-105">
-              <h3 className="font-semibold text-xl mb-2">📍 Main Campus</h3>
-              <p className="text-sm">University Road, Babuganj, Hasanganj</p>
-              <p className="text-sm">Lucknow - 226007</p>
+      {/* ABOUT + CONTACT */}
+      <section className="max-w-6xl mx-auto px-6 pb-14">
+        <Reveal>
+          <div className="bg-white border border-[var(--border)] rounded-2xl grid md:grid-cols-2 md:divide-x divide-[var(--border)]">
+            <div className="p-6">
+              <h2 className={`text-lg font-bold ${serif}`}>About this portal</h2>
+              <p className="mt-2 text-sm text-[var(--text-muted)] leading-relaxed">
+                For students of the Faculty of Engineering and Technology, University of Lucknow: one written complaint, one status, one place to check it.
+              </p>
+              <Link to="/team" className="group inline-flex items-center gap-1 mt-3 text-sm font-semibold text-[var(--primary)]">
+                Meet the student team <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </Link>
             </div>
-
-            <div className="bg-white/20 backdrop-blur-md p-6 rounded-xl shadow-lg w-72 hover:bg-white/30 transition-all duration-300 hover:scale-105">
-              <h3 className="font-semibold text-xl mb-2">📧 Support Email</h3>
-              <p className="text-sm">General: info@lkouniv.ac.in</p>
-              <p className="text-sm">Technical: lu.support@otpl.co.in</p>
-            </div>
-
-            <div className="bg-white/20 backdrop-blur-md p-6 rounded-xl shadow-lg w-72 hover:bg-white/30 transition-all duration-300 hover:scale-105">
-              <h3 className="font-semibold text-xl mb-2">📞 Helpline</h3>
-              <p className="text-sm">Office: 0522-2740467</p>
-              <p className="text-sm">Support: +91-7991200503</p>
+            <div className="p-6">
+              <h2 className={`text-lg font-bold ${serif}`}>Contact</h2>
+              <p className="mt-2 text-sm text-[var(--text-muted)] leading-relaxed">
+                Official phone, email and office hours will be added after confirmation from the college. Until then, sign in and use the complaint form so the request stays on record.
+              </p>
             </div>
           </div>
-          
-          <p className="mt-7 text-white/90 text-sm text-base font-medium">
-            Technical Support Available: Monday - Friday (10 AM - 6 PM)
-          </p>
-        </div>
+        </Reveal>
       </section>
 
-      {/* FOOTER */}
-      <footer className="bg-indigo-900 text-white py-6 text-center -mt-8">
-        <p>© {new Date().getFullYear()} Faculty of Engineering and Technology | Campus Complaint Management System</p>
+      <footer className="bg-[var(--primary-dark)] text-white/80 py-6 text-center text-sm border-t-4 border-[var(--accent)]">
+        <p>© {new Date().getFullYear()} Faculty of Engineering and Technology, University of Lucknow</p>
       </footer>
     </div>
   );
