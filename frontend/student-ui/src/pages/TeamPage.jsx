@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "../components/common/NavBar";
-import { Reveal } from "../components/common/Motion";
+import { Reveal } from "../components/common/motion";
 
 const team = [
   { img: "/images/shakti.jpeg", fallback: "/images/team1.jpg", name: "Shakti", role: "Frontend and UI",
