@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/common/NavBar";
-import { Reveal, CountUp, useInView } from "../components/common/Motion";
+import { Reveal, CountUp, useInView } from "../components/common/motion";
 import {
   FileText, Search, Lock, EyeOff, UserCheck, ShieldCheck, Star, ArrowRight,
   CheckCircle2, Clock, Building2, FlaskConical, GraduationCap, Library,
