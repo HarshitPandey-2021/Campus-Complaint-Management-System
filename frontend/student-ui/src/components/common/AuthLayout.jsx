@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, EyeOff, Search, ShieldCheck } from "lucide-react";
-import { Reveal } from "./Motion";
+import { Reveal } from "./motion";
 import { serif } from "../../utils/authStyles";
 
 const points = [
