@@ -72,20 +72,24 @@ export default function AuthLayout({ title, subtitle, children, footer }) {
             <img src="/images/logo.png" alt="University of Lucknow" className="h-full w-full object-contain" />
           </span>
           <span className="leading-tight min-w-0">
-            <span className={`block text-sm font-bold truncate text-white ${serif}`}>
+            <span className={`block text-sm font-bold text-white ${serif}`}>
               Faculty of Engineering and Technology
             </span>
             <span className="block text-[11px] text-white/85">Grievance Portal</span>
           </span>
         </Link>
 
-        <div className="px-6 pt-6 hidden lg:block">
-          <Link to="/" className="group inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--primary)]">
+        {/* Back link: visible on all screen sizes */}
+        <div className="px-4 sm:px-6 pt-4 lg:pt-6">
+          <Link
+            to="/"
+            className="group inline-flex items-center gap-1.5 py-1 text-sm font-semibold text-[var(--primary)]"
+          >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" /> Back to portal
           </Link>
         </div>
 
-        <div className="flex-1 flex items-center justify-center px-4 py-10">
+        <div className="flex-1 flex items-center justify-center px-4 pt-4 pb-10">
           <Reveal variant="zoom" className="w-full max-w-md">
             <div className="relative bg-white border border-[var(--border)] rounded-2xl shadow-xl overflow-hidden">
               <div className="h-1.5 bg-gradient-to-r from-[var(--primary)] via-[var(--accent)] to-[var(--secondary)] anim-gradient" />
