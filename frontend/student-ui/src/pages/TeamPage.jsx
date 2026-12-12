@@ -4,14 +4,14 @@ import Navbar from "../components/common/NavBar";
 import { Reveal } from "../components/common/motion";
 
 const team = [
-  { img: "/images/shakti.jpeg", fallback: "/images/team1.jpg", name: "Shakti", role: "Frontend and UI",
-    intro: "Builds the screens students actually use: the landing page, forms and the complaint flow, kept easy to read on a phone." },
-  { img: "/images/harshit.jpeg", fallback: "/images/team2.jpg", name: "Harshit", role: "Student dashboard",
-    intro: "Works on the dashboard where a signed-in student sees open and closed complaints, with status, dates and the anonymous choice kept clear." },
-  { img: "/images/somu.jpeg", fallback: "/images/team3.jpg", name: "Somesh", role: "Backend and APIs",
-    intro: "Handles login and the APIs that save a complaint and return its status, so what the form confirms matches the server record." },
-  { img: "/images/shiva.jpeg", fallback: "/images/team4.jpg", name: "Shiva", role: "Database and integration",
-    intro: "Looks after how complaint records are stored and how this portal lines up with the admin side, so an update there is what the student sees." },
+  { img: "/images/Shakti.png", fallback: "/images/shakti.jpeg", name: "Shakti Ishan", role: "Frontend and UI",
+    intro: "As a GRC member, I believe this portal is vital to a responsive campus. Every concern matters here. I warmly encourage you to utilise this portal." },
+  { img: "/images/Harshit.png", fallback: "/images/harshit.jpeg", name: "Harshit Pandey", role: "Student dashboard and Backend Integration",
+    intro: "Worked on frontend development, interactive dashboards, API integration, and backend functionality. Contributed to connecting different modules of the system and improving the overall user experience." },
+  { img: "/images/Somesh.jpg", fallback: "/images/somu.jpeg", name: "Somesh Pandey", role: "Backend and APIs",
+    intro: " On CCMS, I work on the backend API and manage the overall backend structure. I also handle authentication and the external services we rely on. My focus is keeping the platform secure, reliable, and ready to scale." },
+  { img: "/images/Shiva.png", fallback: "/images/shiva.jpeg", name: "Shiva Singh", role: "Backend and Database Developer",
+    intro: "Designed the database, managed data, and built the backend APIs connecting frontend to server for the Campus Complaint Management System, along with complaint handling and status tracking for smooth submission, follow-up, and resolution." },
 ];
 
 export default function TeamPage() {
