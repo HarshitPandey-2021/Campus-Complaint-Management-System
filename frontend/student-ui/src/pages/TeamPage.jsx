@@ -4,13 +4,13 @@ import Navbar from "../components/common/NavBar";
 import { Reveal } from "../components/common/motion";
 
 const team = [
-  { img: "/images/Shakti.png", fallback: "/images/shakti.jpeg", name: "Shakti Ishan", role: "Frontend and UI",
+  { img: "/images/Shakti.png",  name: "Shakti Ishan", role: "Frontend and UI",
     intro: "As a GRC member, I believe this portal is vital to a responsive campus. Every concern matters here. I warmly encourage you to utilise this portal." },
-  { img: "/images/Harshit.png", fallback: "/images/harshit.jpeg", name: "Harshit Pandey", role: "Student dashboard and Backend Integration",
+  { img: "/images/Harshit.png",  name: "Harshit Pandey", role: "Student dashboard and Backend Integration",
     intro: "Worked on frontend development, interactive dashboards, API integration, and backend functionality. Contributed to connecting different modules of the system and improving the overall user experience." },
-  { img: "/images/Somesh.jpg", fallback: "/images/somu.jpeg", name: "Somesh Pandey", role: "Backend and APIs",
+  { img: "/images/Somesh.jpg",  name: "Somesh Pandey", role: "Backend and APIs",
     intro: " On CCMS, I work on the backend API and manage the overall backend structure. I also handle authentication and the external services we rely on. My focus is keeping the platform secure, reliable, and ready to scale." },
-  { img: "/images/Shiva.png", fallback: "/images/shiva.jpeg", name: "Shiva Singh", role: "Backend and Database Developer",
+  { img: "/images/Shiva.png",  name: "Shiva Singh", role: "Backend and Database Developer",
     intro: "Designed the database, managed data, and built the backend APIs connecting frontend to server for the Campus Complaint Management System, along with complaint handling and status tracking for smooth submission, follow-up, and resolution." },
 ];
 
