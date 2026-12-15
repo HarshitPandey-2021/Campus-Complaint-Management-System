@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useToast } from "../hooks/useToast";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { exportLogsToExcel } from "../utils/exportUtils";
 import {
   getAllLogs,
@@ -37,6 +38,7 @@ const ActivityLogs = () => {
   const [showModal, setShowModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [activeQuickFilter, setActiveQuickFilter] = useState("all");
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const loadLogs = () => {
     try {
@@ -101,10 +103,13 @@ const ActivityLogs = () => {
   };
 
   const handleClearAll = () => {
-    if (window.confirm("Delete ALL logs? This cannot be undone!")) {
+    try {
       clearAllLogs();
       loadLogs();
       success("Logs cleared");
+      setConfirmClear(false);
+    } catch {
+      error("Unable to clear activity logs.");
     }
   };
 
@@ -314,12 +319,20 @@ const ActivityLogs = () => {
                 <span className="hidden sm:inline">Export</span>
               </button>
               <button
-                onClick={handleClearAll}
+                onClick={() => setConfirmClear(true)}
                 className="flex items-center gap-1.5 px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs sm:text-sm font-medium"
               >
                 <RiDeleteBinLine className="h-4 w-4" />
                 <span className="hidden sm:inline">Clear</span>
               </button>
+              <ConfirmDialog
+                isOpen={confirmClear}
+                title="Delete all activity logs?"
+                message="This action cannot be undone."
+                confirmLabel="Delete all"
+                onCancel={() => setConfirmClear(false)}
+                onConfirm={handleClearAll}
+              />
             </div>
           </div>
 

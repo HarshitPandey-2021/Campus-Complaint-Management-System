@@ -6,7 +6,9 @@ import Loading from "../components/Loading";
 import { useToast } from "../hooks/useToast";
 import { useCountUp } from "../hooks/useCountUp";
 import { getAllComplaints, getStats } from "../api";
-import { getAdminUser, getAdminToken } from "../utils/tokenUtils";
+import { getAdminUser } from "../utils/tokenUtils";
+import PrivateImage from "../components/PrivateImage";
+import { formatResolutionTime } from "../utils/formatResolutionTime.js";
 import {
   RiFileListLine,
   RiTimeLine,
@@ -16,7 +18,6 @@ import {
   RiTrophyLine,
   RiTimerLine,
   RiFlashlightLine,
-  RiArrowUpLine,
   RiArrowRightSLine,
   RiImageLine,
 } from "react-icons/ri";
@@ -32,11 +33,12 @@ const Dashboard = () => {
     resolved: 0,
     rejected: 0 
   });
+  const [avgResolutionTime, setAvgResolutionTime] = useState(0);
+  const [resolutionCount, setResolutionCount] = useState(0);
   const [dataLoaded, setDataLoaded] = useState(false);
   
   const { info, success } = useToast();
   const adminUser = getAdminUser();
-  const adminToken = getAdminToken() || localStorage.getItem("token");
 
   const totalCount = useCountUp(stats.total, 1200, 0);
   const pendingCount = useCountUp(stats.pending, 1200, 0);
@@ -47,22 +49,10 @@ const Dashboard = () => {
     const fetchData = async () => {
       try {
         setLoading(true);
-        if (!adminToken) {
-          info("Authentication token not found");
-          setLoading(false);
-          return;
-        }
+        const recent = await getAllComplaints({ page: 1, limit: 5 });
+        setRecentComplaints(recent.items);
 
-        const allComplaints = await getAllComplaints(adminToken);
-        
-        if (Array.isArray(allComplaints)) {
-          const sorted = [...allComplaints].sort((a, b) => 
-            (new Date(b.createdAt || b.submittedAt) - new Date(a.createdAt || a.submittedAt))
-          );
-          setRecentComplaints(sorted.slice(0, 5));
-        }
-
-        const statsData = await getStats(adminToken);
+        const statsData = await getStats();
         
         if (statsData) {
           const statsObj = statsData.stats || statsData;
@@ -73,6 +63,8 @@ const Dashboard = () => {
             resolved: statsObj.resolved || 0,
             rejected: statsObj.rejected || 0,
           });
+          setAvgResolutionTime(Number(statsData.avgResolutionTime) || 0);
+          setResolutionCount(Number(statsData.resolutionCount) || 0);
         }
       } catch (err) {
         console.error("Dashboard error:", err);
@@ -83,8 +75,8 @@ const Dashboard = () => {
       }
     };
 
-    if (adminToken) fetchData();
-  }, [adminToken, info]);
+    fetchData();
+  }, [info]);
 
   const welcomeToastRef = useRef(false);
 
@@ -309,7 +301,7 @@ const Dashboard = () => {
                     {/* Thumbnail */}
                     <div className="flex-shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800 flex items-center justify-center">
                       {hasImage ? (
-                        <img
+                        <PrivateImage
                           src={complaint.images[0]}
                           alt=""
                           className="w-full h-full object-cover"
@@ -370,13 +362,16 @@ const Dashboard = () => {
             <div className="relative z-10">
               <div className="flex items-center gap-2 mb-2">
                 <RiTimerLine className="h-4 w-4 text-white/80" />
-                <p className="text-xs sm:text-sm font-medium text-white/80">Avg. Response</p>
+                <p className="text-xs sm:text-sm font-medium text-white/80">Avg. Resolution Time</p>
               </div>
-              <p className="text-2xl sm:text-3xl lg:text-4xl font-bold">2.4 hrs</p>
-              <div className="flex items-center gap-1 mt-1">
-                <RiArrowUpLine className="h-3 w-3 text-emerald-200" />
-                <p className="text-xs sm:text-sm text-white/70">12% faster</p>
-              </div>
+              <p className="text-2xl sm:text-3xl lg:text-4xl font-bold">
+                {formatResolutionTime(avgResolutionTime, resolutionCount)}
+              </p>
+              <p className="text-xs sm:text-sm text-white/70 mt-1">
+                {resolutionCount
+                  ? `Based on ${resolutionCount} resolved complaints`
+                  : "No valid resolved dates yet"}
+              </p>
             </div>
             <div className="absolute -right-4 -bottom-4 opacity-10">
               <RiTimerLine className="h-24 w-24 sm:h-28 sm:w-28" />

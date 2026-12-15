@@ -23,6 +23,7 @@ export const usePageViewLogger = () => {
 const getPageName = (path) => {
   const routes = {
     '/': 'Dashboard',
+    '/dashboard': 'Dashboard',
     '/complaints': 'Complaints',
     '/analytics': 'Analytics',
     '/activity-logs': 'Activity Logs',

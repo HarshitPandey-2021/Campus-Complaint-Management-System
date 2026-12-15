@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { RiCloseLine, RiArrowLeftLine, RiArrowRightLine, RiDownloadLine } from 'react-icons/ri';
+import PrivateImage from './PrivateImage';
+import { fetchComplaintImage } from '../../api';
 
 const ImageLightbox = ({ images, initialIndex = 0, onClose }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
@@ -37,11 +39,14 @@ const ImageLightbox = ({ images, initialIndex = 0, onClose }) => {
     setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
+    const blob = await fetchComplaintImage(images[currentIndex]);
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = images[currentIndex];
+    link.href = objectUrl;
     link.download = `complaint-image-${currentIndex + 1}.jpg`;
     link.click();
+    URL.revokeObjectURL(objectUrl);
   };
 
   if (!images || images.length === 0) return null;
@@ -100,7 +105,7 @@ const ImageLightbox = ({ images, initialIndex = 0, onClose }) => {
         className="relative w-full h-full flex items-center justify-center p-4 sm:p-8"
         onClick={(e) => e.stopPropagation()}
       >
-        <img
+        <PrivateImage
           key={currentIndex} // Force re-render on index change
           src={images[currentIndex]}
           alt={`Image ${currentIndex + 1}`}
@@ -135,7 +140,7 @@ const ImageLightbox = ({ images, initialIndex = 0, onClose }) => {
                   : 'border-white/30 hover:border-white/60 opacity-60 hover:opacity-100'
               }`}
             >
-              <img src={img} alt={`Thumb ${index + 1}`} className="w-full h-full object-cover" />
+              <PrivateImage src={img} alt={`Thumb ${index + 1}`} className="w-full h-full object-cover" />
             </button>
           ))}
         </div>

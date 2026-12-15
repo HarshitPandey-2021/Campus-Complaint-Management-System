@@ -2,7 +2,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Loading from "../components/Loading";
 import { getStats } from "../api";
-import { getAdminToken } from "../utils/tokenUtils";
 import {
   RiBarChartFill,
   RiPieChartFill,
@@ -50,8 +49,6 @@ const Analytics = () => {
   const [priorityData, setPriorityData] = useState([]);
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const token = getAdminToken() || localStorage.getItem("token");
-
   const fetchAnalyticsData = useCallback(async (isManualRefresh = false) => {
     try {
       if (isManualRefresh) {
@@ -60,9 +57,7 @@ const Analytics = () => {
         setLoading(true);
       }
 
-      if (!token) return;
-
-      const statsData = await getStats(token);
+      const statsData = await getStats();
 
       setStats({
         total: statsData.stats?.total || statsData.total || 0,
@@ -123,17 +118,16 @@ const Analytics = () => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
-    if (token) fetchAnalyticsData(false);
-  }, [token, fetchAnalyticsData]);
+    fetchAnalyticsData(false);
+  }, [fetchAnalyticsData]);
 
   useEffect(() => {
-    if (!token) return;
     const interval = setInterval(() => fetchAnalyticsData(false), 60000);
     return () => clearInterval(interval);
-  }, [token, fetchAnalyticsData]);
+  }, [fetchAnalyticsData]);
 
   const formatLastUpdated = () => {
     if (!lastUpdated) return "Never";
