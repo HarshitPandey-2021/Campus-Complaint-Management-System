@@ -1,67 +1,68 @@
-// src/context/AuthContext.jsx - COMPLETE
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import {
+  API_BASE,
+  apiFetch,
+  loginApi,
+  restoreSession,
+  signupApi,
+} from "../api.js";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const login = (data) => {
-    setUser(data);
-    
-    // ✅ If admin login, save to localStorage properly
-    if (data?.user?.role === "admin" && data?.token) {
-      console.log("🔑 AuthContext: Saving admin session to localStorage");
-      
-      const cleanUser = {
-        name: data.user.name || data.user.email?.split("@")[0] || "Admin",
-        email: data.user.email,
-        role: data.user.role,
-        userId: data.user._id || data.user.id,
-      };
+  useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((sessionUser) => {
+        if (active) setUser(sessionUser);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    const handleExpired = () => setUser(null);
+    window.addEventListener("ccms:session-expired", handleExpired);
+    return () => {
+      active = false;
+      window.removeEventListener("ccms:session-expired", handleExpired);
+    };
+  }, []);
 
-      // Save in multiple keys for compatibility
-      localStorage.setItem("adminToken", data.token);
-      localStorage.setItem("ccms-admin-token", data.token);
-      localStorage.setItem("ccms-admin-session", JSON.stringify(cleanUser));
-      localStorage.setItem("adminUser", JSON.stringify(cleanUser));
-      localStorage.setItem("adminProfile", JSON.stringify(cleanUser));
-      localStorage.setItem("user", JSON.stringify(cleanUser));
-      
-      // Save refresh token if available
-      if (data.refreshToken) {
-        localStorage.setItem("adminRefreshToken", data.refreshToken);
-        console.log("✅ Refresh token saved");
-      }
-      
-      console.log("✅ Admin session saved to localStorage");
+  const login = async (credentials) => {
+    const result = await loginApi(credentials.email, credentials.password);
+    setUser(result.user);
+    return result;
+  };
+
+  const logout = async () => {
+    try {
+      await apiFetch(`${API_BASE}/auth/logout`, { method: "POST" });
+    } finally {
+      setUser(null);
+      window.location.replace("/");
     }
   };
 
-  const logout = () => {
-    setUser(null);
-    
-    // Clear admin session from localStorage
-    localStorage.removeItem("adminToken");
-    localStorage.removeItem("ccms-admin-token");
-    localStorage.removeItem("token");
-    localStorage.removeItem("authToken");
-    localStorage.removeItem("ccms-admin-session");
-    localStorage.removeItem("adminUser");
-    localStorage.removeItem("adminProfile");
-    localStorage.removeItem("user");
-    localStorage.removeItem("profile");
-    localStorage.removeItem("adminRefreshToken");
-    
-    console.log("🚪 AuthContext: Admin session cleared");
-  };
-
-  const signup = (data) => {
-    setUser(data);
+  const signup = async (userData) => {
+    const result = await signupApi(
+      userData.name,
+      userData.roll || userData.rollno,
+      userData.email,
+      userData.password
+    );
+    setUser(result.user);
+    return result;
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, signup }}>
+    <AuthContext.Provider
+      value={{ user, loading, isAuthenticated: Boolean(user), login, logout, signup }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -1,4 +1,11 @@
 import React, { createContext, useState, useEffect } from "react";
+import {
+  exchangeSessionCode,
+  getHomeURL,
+  logoutSession,
+  receiveSessionTransferCode,
+  restoreSession,
+} from "../api.js";
 
 export const AuthContext = createContext(null);
 
@@ -8,112 +15,73 @@ export default function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const authParam = urlParams.get("auth");
-
-    if (authParam) {
-      try {
-        const authData = JSON.parse(decodeURIComponent(authParam));
-
-        if (!authData.token || !authData.user) {
-          throw new Error("Missing token or user");
-        }
-
-        if (authData.user.role !== "student") {
-          throw new Error("Student access only");
-        }
-
-        const EXPIRY_MS = 5 * 60 * 1000;
-        if (!authData.timestamp || Date.now() - authData.timestamp > EXPIRY_MS) {
-          throw new Error("Auth link expired, please login again.");
-        }
-
-        localStorage.setItem("token", authData.token);
-        if (authData.refreshToken) {
-          localStorage.setItem("refreshToken", authData.refreshToken);
-        }
-        localStorage.setItem("user", JSON.stringify(authData.user));
-
-        setUser(authData.user);
-        setIsAuthenticated(true);
-
-        urlParams.delete("auth");
-        const newUrl = `${window.location.pathname}${
-          urlParams.toString() ? `?${urlParams.toString()}` : ""
-        }`;
-        window.history.replaceState({}, document.title, newUrl);
-      } catch {
-        localStorage.removeItem("token");
-        localStorage.removeItem("refreshToken");
-        localStorage.removeItem("user");
-        setUser(null);
-        setIsAuthenticated(false);
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    const token = localStorage.getItem("token");
-    const storedUser = localStorage.getItem("user");
-
-    if (token && storedUser) {
-      try {
-        const parsedUser = JSON.parse(storedUser);
-        if (parsedUser.role !== "student") {
-          localStorage.removeItem("token");
-          localStorage.removeItem("refreshToken");
-          localStorage.removeItem("user");
-          setUser(null);
-          setIsAuthenticated(false);
-        } else {
-          setUser(parsedUser);
-          setIsAuthenticated(true);
-        }
-      } catch {
-        localStorage.removeItem("token");
-        localStorage.removeItem("refreshToken");
-        localStorage.removeItem("user");
-        setUser(null);
-        setIsAuthenticated(false);
-      }
-    } else {
+    let active = true;
+    const handleExpired = () => {
       setUser(null);
       setIsAuthenticated(false);
+    };
+    window.addEventListener("ccms:session-expired", handleExpired);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("code") || url.searchParams.has("auth")) {
+      url.searchParams.delete("code");
+      url.searchParams.delete("auth");
+      window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
     }
 
-    setLoading(false);
+    async function initializeSession() {
+      try {
+        let sessionUser = null;
+        const code = await receiveSessionTransferCode();
+        if (code) {
+          sessionUser = await exchangeSessionCode(code);
+          if (sessionUser?.role !== "student") {
+            throw new Error("This account cannot access the student portal");
+          }
+        } else {
+          sessionUser = await restoreSession();
+        }
+
+        if (active) {
+          setUser(sessionUser);
+          setIsAuthenticated(Boolean(sessionUser));
+        }
+      } catch {
+        if (active) {
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    initializeSession();
+    return () => {
+      active = false;
+      window.removeEventListener("ccms:session-expired", handleExpired);
+    };
   }, []);
 
-  function login(userData, token, refreshToken = null) {
-    if (!userData || userData.role !== "student") {
+  function login(userData) {
+    if (userData?.role !== "student") {
       throw new Error("Student access only");
     }
-
-    localStorage.setItem("token", token);
-    if (refreshToken) {
-      localStorage.setItem("refreshToken", refreshToken);
-    }
-    localStorage.setItem("user", JSON.stringify(userData));
-
     setUser(userData);
     setIsAuthenticated(true);
   }
 
-  function logout() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("refreshToken");
-    localStorage.removeItem("user");
-    setUser(null);
-    setIsAuthenticated(false);
-    window.location.href = "https://ccms-home.vercel.app/";
+  async function logout() {
+    try {
+      await logoutSession();
+    } finally {
+      setUser(null);
+      setIsAuthenticated(false);
+      window.location.href = getHomeURL();
+    }
   }
 
   function updateUser(updates) {
-    if (!user) return;
-    const updated = { ...user, ...updates };
-    setUser(updated);
-    localStorage.setItem("user", JSON.stringify(updated));
+    if (user) setUser({ ...user, ...updates });
   }
 
   if (loading) {

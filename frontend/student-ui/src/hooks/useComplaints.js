@@ -12,25 +12,8 @@ export const useComplaints = () => {
   const fetchComplaints = async () => {
     setLoading(true);
     try {
-      const data = await getAllComplaints();
-      // Ensure latest complaints always appear on top
-      const sorted = Array.isArray(data)
-        ? [...data].sort((a, b) => {
-            const aTime = new Date(a.createdAt || a.updatedAt || a.date || 0).getTime();
-            const bTime = new Date(b.createdAt || b.updatedAt || b.date || 0).getTime();
-
-            if (aTime && bTime && aTime !== bTime) {
-              return bTime - aTime;
-            }
-
-            // Fallback to id if timestamps are missing or equal
-            const aId = typeof a.id === "number" ? a.id : parseInt(a.id || a._id || 0, 10) || 0;
-            const bId = typeof b.id === "number" ? b.id : parseInt(b.id || b._id || 0, 10) || 0;
-            return bId - aId;
-          })
-        : data;
-
-      setComplaints(sorted);
+      const response = await getAllComplaints({ page: 1, limit: 20 });
+      setComplaints(Array.isArray(response?.items) ? response.items : []);
     } catch (err) {
       console.error("Error fetching complaints:", err);
     } finally {

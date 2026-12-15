@@ -1,16 +1,29 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { loginApi } from "../api.js";
+import { createSessionCode, loginApi } from "../api.js";
 import PasswordInput from "../components/common/PasswordInput.jsx";
 import AuthLayout from "../components/common/AuthLayout.jsx";
 import { labelCls, inputCls, pwdInputCls, btnCls, errorCls } from "../utils/authStyles";
+import { resolveAppUrl } from "../utils/resolveAppUrl.js";
 
 const ADMIN_APP_URL =
-  import.meta.env.VITE_ADMIN_APP_URL || "http://localhost:5173";
+  resolveAppUrl(
+    import.meta.env.VITE_ADMIN_APP_URL ||
+      (import.meta.env.DEV
+        ? `${window.location.protocol}//${window.location.hostname}:5173`
+        : "https://ccms-admin-rho.vercel.app"),
+    window.location,
+    import.meta.env.DEV
+  );
 const USER_APP_URL =
-  import.meta.env.VITE_USER_APP_URL || "http://localhost:3001";
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
-
+  resolveAppUrl(
+    import.meta.env.VITE_USER_APP_URL ||
+      (import.meta.env.DEV
+        ? `${window.location.protocol}//${window.location.hostname}:3001`
+        : "https://ccms-student.vercel.app"),
+    window.location,
+    import.meta.env.DEV
+  );
 export default function LoginPage() {
   const [form, setForm] = useState({ email: "", password: "" });
   const [error, setError] = useState("");
@@ -20,18 +33,6 @@ export default function LoginPage() {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
     setError("");
-  }
-
-  function buildUserAuthUrl(token, refreshToken, user) {
-    const payload = {
-      token,
-      refreshToken: refreshToken || null,
-      user,
-      timestamp: Date.now(),
-    };
-    const encoded = encodeURIComponent(JSON.stringify(payload));
-    const base = USER_APP_URL.replace(/\/+$/, "");
-    return `${base}/?auth=${encoded}`;
   }
 
   async function handleLogin(e) {
@@ -44,58 +45,66 @@ export default function LoginPage() {
     }
 
     setLoading(true);
+    const transferWindow = window.open("about:blank", "_blank");
+    if (!transferWindow) {
+      setLoading(false);
+      setError("Allow pop-ups to securely open your portal.");
+      return;
+    }
+
+    let transferCode = null;
+    let transferOrigin = null;
+    let targetBase = null;
+    let codeSent = false;
+    let transferTimeout;
+    const handleTransferMessage = (event) => {
+      if (event.source !== transferWindow || event.origin !== transferOrigin) return;
+      if (
+        event.data?.type === "ccms:session-transfer-ready" &&
+        !codeSent &&
+        transferCode
+      ) {
+        codeSent = true;
+        transferWindow.postMessage(
+          { type: "ccms:session-transfer-code", code: transferCode },
+          transferOrigin
+        );
+      } else if (event.data?.type === "ccms:session-transfer-complete") {
+        window.removeEventListener("message", handleTransferMessage);
+        window.clearTimeout(transferTimeout);
+        transferWindow.close();
+        window.location.assign(targetBase);
+      }
+    };
+
     try {
       const resp = await loginApi(form.email.trim(), form.password);
 
-      if (!resp || !resp.user || !resp.token) {
-        setError("Invalid response from server.");
-        return;
+      if (!resp || !resp.user) {
+        throw new Error("Invalid response from server.");
       }
 
-      const { user, token, refreshToken } = resp;
-
-      if (user.role === "admin") {
-        const adminUser = {
-          id: user.id || user._id?.toString() || user.userId,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-        };
-
-        const codeResp = await fetch(`${API_BASE}/auth/admin-session-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            token,
-            refreshToken: refreshToken || null,
-            user: adminUser,
-          }),
-        });
-
-        if (!codeResp.ok) {
-          setError("Failed to create admin session. Please try again.");
-          return;
-        }
-
-        const { code } = await codeResp.json();
-        window.location.href = `${ADMIN_APP_URL}?code=${code}`;
-        return;
+      const { user } = resp;
+      const isAdmin = ["admin", "super-admin"].includes(user.role);
+      if (!isAdmin && user.role !== "student") {
+        throw new Error("Unsupported account role.");
       }
 
-      if (user.role === "student") {
-        const studentUser = {
-          id: user.id || user._id?.toString() || user.userId,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          roll: user.roll || null,
-        };
-        window.location.href = buildUserAuthUrl(token, refreshToken || null, studentUser);
-        return;
-      }
-
-      setError(`Unsupported role: ${user.role}`);
+      const { code } = await createSessionCode(isAdmin);
+      const target = isAdmin ? ADMIN_APP_URL : USER_APP_URL;
+      targetBase = target.replace(/\/+$/, "");
+      transferOrigin = new URL(targetBase).origin;
+      transferCode = code;
+      window.addEventListener("message", handleTransferMessage);
+      transferTimeout = window.setTimeout(() => {
+        window.removeEventListener("message", handleTransferMessage);
+        transferWindow.close();
+        setError("Portal handoff expired. Please sign in again.");
+      }, 30000);
+      transferWindow.location.replace(targetBase);
     } catch (err) {
+      window.removeEventListener("message", handleTransferMessage);
+      transferWindow.close();
       setError(err.message || "Login failed. Please try again.");
     } finally {
       setLoading(false);

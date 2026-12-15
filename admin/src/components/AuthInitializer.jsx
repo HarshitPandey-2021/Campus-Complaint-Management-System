@@ -1,84 +1,73 @@
-// admin/src/components/AuthInitializer.jsx
-import { useEffect, useState, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import { saveAdminSession, getAdminToken } from "../utils/tokenUtils.js";
-
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { saveAdminSession, getHomeURL } from "../utils/tokenUtils.js";
+import {
+  API_BASE,
+  apiFetch,
+  notifySessionTransferComplete,
+  receiveSessionTransferCode,
+  restoreAdminSession,
+} from "../utils/apiClient.js";
 
 export default function AuthInitializer({ children }) {
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState(null);
-  const location = useLocation();
   const navigate = useNavigate();
-  const hasExchanged = useRef(false);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
 
   useEffect(() => {
+    let active = true;
+    const handleExpired = () => {
+      localStorage.removeItem("ccms-admin-session");
+      window.location.assign(`${getHomeURL().replace(/\/$/, "")}/login`);
+    };
+    window.addEventListener("ccms:session-expired", handleExpired);
     async function initialize() {
-      const params = new URLSearchParams(location.search);
-      const code = params.get("code");
-
-      if (!code) {
-        const existingToken = getAdminToken();
-        console.log("🔵 AuthInitializer: No code, existing token:", existingToken ? "exists" : "none");
-        setIsReady(true);
-        return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("code")) {
+        params.delete("code");
+        window.history.replaceState(
+          {},
+          document.title,
+          `${window.location.pathname}${params.toString() ? `?${params}` : ""}${window.location.hash}`
+        );
       }
-
-      if (hasExchanged.current) {
-        console.log("⚠️ Code already exchanged, skipping");
-        setIsReady(true);
-        return;
-      }
-
-      hasExchanged.current = true;
-      console.log("🔵 AuthInitializer: Code found, exchanging...");
 
       try {
-        const response = await fetch(`${API_BASE}/auth/exchange-admin-code`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
-        });
-
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.message || "Code exchange failed");
+        const code = await receiveSessionTransferCode();
+        let sessionUser = null;
+        if (code) {
+          const response = await apiFetch(
+            `${API_BASE}/auth/exchange-session-code`,
+            {
+              method: "POST",
+              body: JSON.stringify({ code }),
+            }
+          );
+          if (!response.ok) throw new Error("Session transfer failed");
+          sessionUser = (await response.json()).user;
         }
-
-        const { token, refreshToken, user } = await response.json();
-
-        console.log("🔵 AuthInitializer: Exchange successful");
-        console.log("  - User:", user.name, user.email);
-        console.log("  - Role:", user.role);
-
-        if (!token || !user || user.role !== "admin") {
-          throw new Error("Invalid admin session data");
+        if (!sessionUser) sessionUser = await restoreAdminSession();
+        if (!["admin", "super-admin"].includes(sessionUser?.role)) {
+          throw new Error("No valid admin session");
         }
-
-        saveAdminSession(token, refreshToken || null, user);
-
-        console.log("✅ AuthInitializer: Session saved to localStorage");
-
-        navigate("/dashboard", { replace: true });
-
-      } catch (err) {
-        console.error("❌ AuthInitializer: Exchange failed:", err);
-        
-        // If code already used, check if we have valid session
-        const existingToken = getAdminToken();
-        if (existingToken) {
-          console.log("✅ Valid session exists, proceeding");
-          navigate("/dashboard", { replace: true });
-        } else {
-          setError(err.message || "Session initialization failed");
-        }
+        saveAdminSession(sessionUser);
+        if (code) notifySessionTransferComplete();
+        if (active && code) navigateRef.current("/dashboard", { replace: true });
+      } catch {
+        if (active) setError("Session initialization failed. Please sign in again.");
       } finally {
-        setIsReady(true);
+        if (active) setIsReady(true);
       }
     }
 
     initialize();
-  }, []); // Empty deps - only run once
+    return () => {
+      active = false;
+      window.removeEventListener("ccms:session-expired", handleExpired);
+    };
+  }, []);
 
   if (!isReady) {
     return (
@@ -105,7 +94,7 @@ export default function AuthInitializer({ children }) {
             <p className="text-gray-300">{error}</p>
           </div>
           <a
-            href="https://ccms-home.vercel.app/login"
+            href={`${getHomeURL().replace(/\/$/, "")}/login`}
             className="px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors inline-block font-semibold"
           >
             Return to Login

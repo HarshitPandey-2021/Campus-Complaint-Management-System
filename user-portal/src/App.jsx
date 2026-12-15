@@ -7,9 +7,9 @@ import SubmitComplaint from "./pages/SubmitComplaint";
 import MyComplaints from "./pages/MyComplaints";
 import ComplaintDetails from "./pages/ComplaintDetails";
 import Profile from "./pages/Profile";
-import ToastTest from "./pages/ToastTest";
 import EditComplaint from "./pages/EditComplaint";
 import { AuthContext } from "./context/AuthContext";
+import { getHomeURL } from "./api.js";
 import "./index.css";
 
 // Simple protected route based on AuthContext
@@ -27,7 +27,7 @@ const ProtectedRoute = ({ children }) => {
             Your session has expired or you are not logged in.
           </p>
           <a
-            href="https://ccms-home.vercel.app/"
+            href={getHomeURL()}
             className="inline-flex items-center px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-500 text-sm font-medium"
           >
             Go to Login Portal
@@ -97,14 +97,6 @@ export default function App() {
           element={
             <ProtectedRoute>
               <EditComplaint />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/toast-test"
-          element={
-            <ProtectedRoute>
-              <ToastTest />
             </ProtectedRoute>
           }
         />

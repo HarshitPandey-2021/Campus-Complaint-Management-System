@@ -1,6 +1,6 @@
 // src/App.jsx - EMERGENCY FIX
 
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { BrowserRouter as Router, Routes, Route, useLocation, Navigate, useNavigate } from "react-router-dom";
 import Navbar from "./components/Navbar.jsx";
 import Sidebar from "./components/Sidebar.jsx";
@@ -15,23 +15,27 @@ import {
   ACTIVITY_TYPES,
 } from "./services/activityLogger.js";
 import {
-  getAdminToken,
   getAdminUser,
+  getHomeURL,
 } from "./utils/tokenUtils.js";
-import Dashboard from "./pages/Dashboard.jsx";
-import Complaints from "./pages/Complaints.jsx";
-import Analytics from "./pages/Analytics.jsx";
-import ActivityLogs from "./pages/ActivityLogs.jsx";
-import Profile from "./pages/Profile.jsx";
+const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
+const Complaints = lazy(() => import("./pages/Complaints.jsx"));
+const Analytics = lazy(() => import("./pages/Analytics.jsx"));
+const ActivityLogs = lazy(() => import("./pages/ActivityLogs.jsx"));
+const Profile = lazy(() => import("./pages/Profile.jsx"));
 
-// ✅ Get home URL based on environment
-function getHomeURL() {
-  const isLocalhost = window.location.hostname === 'localhost' || 
-                     window.location.hostname === '127.0.0.1';
-  
-  return isLocalhost 
-    ? 'http://localhost:5174'
-    : 'https://ccms-home.vercel.app/';
+function PageLoadingFallback() {
+  return (
+    <div
+      role="status"
+      className="flex min-h-[50vh] items-center justify-center bg-gray-50 dark:bg-gray-900"
+    >
+      <div className="flex items-center gap-3 text-sm font-medium text-indigo-600 dark:text-indigo-400">
+        <span className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600 dark:border-gray-700 dark:border-t-indigo-400" />
+        Loading page...
+      </div>
+    </div>
+  );
 }
 
 // ✅ Route Handler - Fixes refresh 404
@@ -43,8 +47,8 @@ function RouteHandler() {
     const currentPath = window.location.pathname;
     
     if (!validRoutes.includes(currentPath)) {
-      const token = getAdminToken();
-      if (token) {
+      const user = getAdminUser();
+      if (user) {
         console.log('🔄 Invalid route, redirecting to dashboard');
         navigate('/', { replace: true });
       }
@@ -56,20 +60,13 @@ function RouteHandler() {
 
 // ✅ FIXED: Simplified ProtectedRoute - Just check if token and user exist
 function ProtectedRoute({ children }) {
-  const token = getAdminToken();
-
-  // ✅ More robust: token alone gates access.
-  // Some flows refresh token without re-writing user session;
-  // requiring user here can cause sudden redirects.
-  const isAuthenticated = !!token;
+  const user = getAdminUser();
+  const isAuthenticated = ["admin", "super-admin"].includes(user?.role);
 
   if (!isAuthenticated) {
-    console.log("❌ Not authenticated, redirecting to /unauthorized");
     return <Navigate to="/unauthorized" replace />;
   }
 
-  const user = getAdminUser();
-  console.log("✅ ProtectedRoute: Token present. User:", user?.name, user?.email);
   return children;
 }
 
@@ -124,7 +121,7 @@ function AppContent() {
   }
 
   return (
-    <ToastProvider>
+    <>
       <RouteHandler />
       <div className="min-h-screen flex bg-gray-50 dark:bg-gray-900">
         <Sidebar isOpen={sidebarOpen} toggleSidebar={toggleSidebar} />
@@ -132,42 +129,42 @@ function AppContent() {
           <Navbar toggleSidebar={toggleSidebar} />
           <Breadcrumb />
           <main className="flex-1 bg-gray-50 dark:bg-gray-900 overflow-hidden">
-            <Routes>
-              <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-              <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-              <Route path="/complaints" element={<ProtectedRoute><Complaints /></ProtectedRoute>} />
-              <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
-              <Route path="/activity-logs" element={<ProtectedRoute><ActivityLogs /></ProtectedRoute>} />
-              <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-              
-              {/* Unauthorized Page */}
-              <Route
-                path="/unauthorized"
-                element={
-                  <div className="flex flex-col items-center justify-center min-h-screen text-center bg-gray-900 p-4">
-                    <h1 className="text-2xl sm:text-3xl font-semibold mb-4 text-white">
-                      Unauthorized Access
-                    </h1>
-                    <p className="text-gray-400 mb-6 max-w-md text-sm sm:text-base">
-                      You need to login as an admin from the main portal to access this panel.
-                    </p>
-                    <a
-                      href={getHomeURL()}
-                      className="px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-semibold"
-                    >
-                      Go to Home Portal
-                    </a>
-                  </div>
-                }
-              />
-              
-              {/* Catch all - redirect to dashboard */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <Suspense fallback={<PageLoadingFallback />}>
+              <Routes>
+                <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="/complaints" element={<ProtectedRoute><Complaints /></ProtectedRoute>} />
+                <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
+                <Route path="/activity-logs" element={<ProtectedRoute><ActivityLogs /></ProtectedRoute>} />
+                <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+
+                <Route
+                  path="/unauthorized"
+                  element={
+                    <div className="flex flex-col items-center justify-center min-h-screen text-center bg-gray-900 p-4">
+                      <h1 className="text-2xl sm:text-3xl font-semibold mb-4 text-white">
+                        Unauthorized Access
+                      </h1>
+                      <p className="text-gray-400 mb-6 max-w-md text-sm sm:text-base">
+                        You need to login as an admin from the main portal to access this panel.
+                      </p>
+                      <a
+                        href={getHomeURL()}
+                        className="px-6 py-3 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-semibold"
+                      >
+                        Go to Home Portal
+                      </a>
+                    </div>
+                  }
+                />
+
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           </main>
         </div>
       </div>
-    </ToastProvider>
+    </>
   );
 }
 
@@ -175,7 +172,9 @@ export default function App() {
   return (
     <Router>
       <AuthInitializer>
-        <AppContent />
+        <ToastProvider>
+          <AppContent />
+        </ToastProvider>
       </AuthInitializer>
     </Router>
   );

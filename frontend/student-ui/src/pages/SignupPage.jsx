@@ -15,7 +15,6 @@ export default function SignupPage() {
     email: "",
     password: "",
     confirmPassword: "",
-    role: "student",
   });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
@@ -44,13 +43,11 @@ export default function SignupPage() {
 
     setLoading(true);
     try {
-      const isStudent = form.role === "student";
       await signupApi(
         form.name.trim(),
-        isStudent ? form.roll.trim() : "",
+        form.roll.trim(),
         form.email.trim(),
-        form.password,
-        form.role
+        form.password
       );
       setSuccess(true);
       setTimeout(() => navigate("/login"), 1500);
@@ -61,14 +58,9 @@ export default function SignupPage() {
     }
   }
 
-  const roleBtn = (active) =>
-    `py-2 text-sm font-semibold rounded-lg transition-all duration-200 ${
-      active ? "bg-[var(--primary)] text-white shadow" : "text-[var(--text-muted)] hover:text-[var(--primary)]"
-    }`;
-
   return (
     <AuthLayout
-      title={form.role === "student" ? "Student sign up" : "Admin sign up"}
+      title="Student sign up"
       subtitle="Create your account to lodge and track complaints."
       footer={
         <>
@@ -76,11 +68,9 @@ export default function SignupPage() {
           <Link to="/login" className="font-semibold text-[var(--primary)] hover:underline">
             Login here
           </Link>
-          {form.role === "student" && (
-            <span className="block mt-3 text-xs text-[var(--text-light)]">
-              Admin accounts are managed by system administrators
-            </span>
-          )}
+          <span className="block mt-3 text-xs text-[var(--text-light)]">
+            Admin accounts are managed by system administrators
+          </span>
         </>
       }
     >
@@ -88,32 +78,6 @@ export default function SignupPage() {
       {success && <div role="status" className={successCls}>Signup successful! Redirecting to login...</div>}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <span className={labelCls}>Sign up as</span>
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]">
-            <button
-              type="button"
-              className={roleBtn(form.role === "student")}
-              onClick={() => {
-                setForm((prev) => ({ ...prev, role: "student" }));
-                setError("");
-              }}
-            >
-              Student
-            </button>
-            <button
-              type="button"
-              className={roleBtn(form.role === "admin")}
-              onClick={() => {
-                setForm((prev) => ({ ...prev, role: "admin", roll: "" }));
-                setError("");
-              }}
-            >
-              Admin
-            </button>
-          </div>
-        </div>
-
         <div>
           <label htmlFor="name" className={labelCls}>Full name <span className="text-[var(--error)]">*</span></label>
           <input
@@ -128,20 +92,18 @@ export default function SignupPage() {
           />
         </div>
 
-        {form.role === "student" && (
-          <div className="animate-fadeIn">
-            <label htmlFor="roll" className={labelCls}>Roll number <span className="text-[var(--error)]">*</span></label>
-            <input
-              id="roll"
-              name="roll"
-              placeholder="Enter your roll number"
-              className={inputCls}
-              onChange={handleChange}
-              value={form.roll}
-              required
-            />
-          </div>
-        )}
+        <div className="animate-fadeIn">
+          <label htmlFor="roll" className={labelCls}>Roll number <span className="text-[var(--error)]">*</span></label>
+          <input
+            id="roll"
+            name="roll"
+            placeholder="Enter your roll number"
+            className={inputCls}
+            onChange={handleChange}
+            value={form.roll}
+            required
+          />
+        </div>
 
         <div>
           <label htmlFor="email" className={labelCls}>Email <span className="text-[var(--error)]">*</span></label>
@@ -205,10 +167,8 @@ export default function SignupPage() {
               </svg>
               Creating Account...
             </span>
-          ) : form.role === "student" ? (
-            "Create Student Account"
           ) : (
-            "Create Admin Account"
+            "Create Student Account"
           )}
         </button>
       </form>

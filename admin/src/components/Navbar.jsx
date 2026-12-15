@@ -1,20 +1,31 @@
 // src/components/Navbar.jsx - ALIGNED VERSION
-import React from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { RiMenuLine, RiLogoutBoxRLine, RiShieldUserLine,RiLogoutBoxLine } from "react-icons/ri";
 import DarkModeToggle from "./DarkModeToggle";
 import Tooltip from "./Tooltip";
 import NotificationPanel from "./NotificationPanel";
 import { getAdminUser, logoutAdmin } from "../utils/tokenUtils";
+import ConfirmDialog from "./ConfirmDialog";
+import { useToast } from "../hooks/useToast";
 
 const Navbar = ({ toggleSidebar }) => {
   const navigate = useNavigate();
+  const { error: showError } = useToast();
   const adminUser = getAdminUser();
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  const handleLogout = () => {
-    if (window.confirm("Are you sure you want to logout?")) {
-      logoutAdmin();
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
       localStorage.removeItem("dashboard-welcome-seen");
+      await logoutAdmin();
+    } catch {
+      showError("The logout request failed. Please try again when reconnected.");
+    } finally {
+      setLoggingOut(false);
+      setConfirmLogout(false);
     }
   };
 
@@ -94,7 +105,7 @@ const Navbar = ({ toggleSidebar }) => {
 
             <Tooltip text="Sign out">
               <button
-                onClick={handleLogout}
+                onClick={() => setConfirmLogout(true)}
                 className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-red-50 dark:hover:bg-red-900/20 text-gray-700 dark:text-gray-300 hover:text-red-600 dark:hover:text-red-400 font-medium text-sm transition-all duration-200"
               >
                 <RiLogoutBoxRLine className="h-4 w-4" />
@@ -105,7 +116,7 @@ const Navbar = ({ toggleSidebar }) => {
 
           {/* Mobile Logout Button */}
           <button
-            onClick={handleLogout}
+            onClick={() => setConfirmLogout(true)}
             className="md:hidden p-2 rounded-xl text-gray-600 dark:text-gray-300 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400 transition-all duration-200 flex-shrink-0"
             aria-label="Logout"
           >
@@ -113,6 +124,15 @@ const Navbar = ({ toggleSidebar }) => {
           </button>
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={confirmLogout}
+        title="Log out?"
+        message="You will need to sign in again to access the admin dashboard."
+        confirmLabel="Log out"
+        isLoading={loggingOut}
+        onCancel={() => setConfirmLogout(false)}
+        onConfirm={handleLogout}
+      />
     </nav>
   );
 };
