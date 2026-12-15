@@ -277,7 +277,7 @@ async function sendEmail({ to, toName, subject, textContent, htmlContent }) {
         htmlContent,
       });
     } catch (apiError) {
-      console.error("[email] Brevo API error:", apiError.message);
+      console.error("[email] Brevo API request failed");
 
       if (isSmtpConfigured() && shouldFallbackToSmtp(apiError)) {
         console.warn(
@@ -327,15 +327,12 @@ function notifyComplaintStatusChange(complaint, status) {
     .then((result) => {
       if (result?.success) {
         console.info(
-          `[email] Sent ${status} notification to ${complaint.email} via ${result.provider}`,
+          `[email] Sent ${status} notification via ${result.provider}`,
         );
       }
     })
     .catch((error) => {
-      console.error(
-        `[email] Failed to send ${status} notification:`,
-        error.message,
-      );
+      console.error(`[email] Failed to send ${status} notification:`, error.name);
     });
 }
 

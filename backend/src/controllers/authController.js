@@ -2,12 +2,47 @@
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("node:crypto");
 const { normalizeRole } = require("../utils/normalizeRole");
 const { sendEmail, isEmailReady } = require("../utils/emailService");
 const { ObjectId } = require("mongodb");
 const { toObjectId } = require("../utils/toObjectId");
+const { createTokens } = require("../utils/jwtTokens");
+const { JWT_ISSUER, JWT_AUDIENCE } = require("../middlewares/auth");
+const {
+  clearCookie,
+  getClientCookieName,
+  setCookie,
+  issueCsrfToken,
+} = require("../middlewares/csrf");
 
-const oneTimeCodes = new Map();
+function setSessionCookies(req, res, tokens) {
+  const accessMaxAge = Math.max(
+    0,
+    Math.floor((tokens.accessExpiresAt.getTime() - Date.now()) / 1000)
+  );
+  setCookie(
+    res,
+    getClientCookieName(req.ccmsClient, "access"),
+    tokens.accessToken,
+    { httpOnly: true, maxAge: accessMaxAge }
+  );
+  setCookie(
+    res,
+    getClientCookieName(req.ccmsClient, "refresh"),
+    tokens.refreshToken,
+    { httpOnly: true, maxAge: 30 * 24 * 60 * 60 }
+  );
+}
+
+function clearSessionCookies(req, res) {
+  clearCookie(res, getClientCookieName(req.ccmsClient, "access"), {
+    httpOnly: true,
+  });
+  clearCookie(res, getClientCookieName(req.ccmsClient, "refresh"), {
+    httpOnly: true,
+  });
+}
 
 function getSaltRounds() {
   const raw = process.env.SALT_ROUNDS;
@@ -19,8 +54,10 @@ function getSaltRounds() {
 
 function isStrongPassword(password) {
   // 8+ chars, 1 uppercase, 1 lowercase, 1 special symbol
-  return /^(?=.*[A-Z])(?=.*[a-z])(?=.*[^A-Za-z0-9]).{8,}$/.test(
-    password || "",
+  return (
+    typeof password === "string" &&
+    Buffer.byteLength(password, "utf8") <= 72 &&
+    /^(?=.*[A-Z])(?=.*[a-z])(?=.*[^A-Za-z0-9]).{8,}$/.test(password)
   );
 }
 
@@ -28,21 +65,12 @@ function strongPasswordMessage() {
   return "Password must be at least 8 characters and include 1 uppercase, 1 lowercase, and 1 special character.";
 }
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [code, data] of oneTimeCodes.entries()) {
-    if (now - data.createdAt > 2 * 60 * 1000) {
-      oneTimeCodes.delete(code);
-    }
-  }
-}, 60 * 1000);
-
 function getCollections(req) {
   return req.app.locals.collections;
 }
 
 function generateOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 }
 
 async function sendOtpEmail(to, otp) {
@@ -57,106 +85,117 @@ async function sendOtpEmail(to, otp) {
   }
 }
 
-function isEmailDeliveryError(error) {
-  if (!error) return false;
-  const msg = error.message || "";
-  return (
-    msg.includes("Brevo") ||
-    msg.includes("SMTP") ||
-    msg.includes("email provider") ||
-    error.code === "ESOCKET" ||
-    error.code === "ECONNECTION"
-  );
-}
-
 async function findUserByIdentifier(Users, identifier) {
-  if (!identifier) return null;
+  if (typeof identifier !== "string" || !identifier.trim()) return null;
 
   const email = identifier.trim().toLowerCase();
-  return Users.findOne({ email });
+  const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matches = await Users.find({
+    email: { $regex: `^${escapedEmail}$`, $options: "i" },
+  })
+    .limit(2)
+    .toArray();
+  if (matches.length > 1) {
+    const error = new Error("Multiple accounts have the same normalized email");
+    error.code = "DUPLICATE_NORMALIZED_EMAIL";
+    throw error;
+  }
+  return matches[0] || null;
+}
+
+function toPublicUser(user) {
+  return {
+    id: user._id.toString(),
+    _id: user._id.toString(),
+    name: user.name,
+    email: user.email,
+    role: normalizeRole(user.role),
+    ...(user.roll && { roll: user.roll }),
+    ...(user.createdAt && { createdAt: user.createdAt }),
+  };
 }
 
 // Register
 async function register(req, res) {
   try {
-    const { name, email, password, role, roll } = req.body;
+    const { name, email, password, roll } = req.body || {};
 
-    if (!name || !email || !password || !role) {
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      typeof password !== "string"
+    ) {
       return res.status(400).json({ message: "Missing required fields" });
+    }
+    if (!process.env.JWT_SECRET) {
+      return res.status(503).json({ message: "Registration is unavailable" });
     }
 
     if (!isStrongPassword(password)) {
       return res.status(400).json({ message: strongPasswordMessage() });
     }
 
-    const normalizedRole = normalizeRole(role);
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedName = name.trim();
+    const normalizedRoll = typeof roll === "string" ? roll.trim() : "";
 
-    if (normalizedRole === "student" && !roll) {
+    if (!normalizedRoll) {
       return res
         .status(400)
         .json({ message: "Roll number required for students" });
     }
 
-    const { Users } = getCollections(req);
+    const { Users, RefreshSessions } = getCollections(req);
 
-    const existing = await Users.findOne({ email });
+    const existing = await findUserByIdentifier(Users, normalizedEmail);
     if (existing) {
-      return res.status(400).json({ message: "Email already registered" });
+      return res.status(409).json({ message: "Email already registered" });
     }
 
     const hash = await bcrypt.hash(password, getSaltRounds());
     const now = new Date();
 
     const newUser = {
-      name,
-      email,
+      name: normalizedName,
+      email: normalizedEmail,
       password: hash,
-      role: normalizedRole,
-      ...(normalizedRole === "student" && { roll }),
+      role: "student",
+      roll: normalizedRoll,
       createdAt: now,
       updatedAt: now,
+      authVersion: 0,
     };
 
     const r = await Users.insertOne(newUser);
-    const userId = r.insertedId.toString();
-
-    const payload = { userId, email, role: normalizedRole };
-
-    const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
-      expiresIn: process.env.JWT_EXPIRES_IN || "24h",
-    });
-
-    const refreshToken = jwt.sign(
-      { ...payload, type: "refresh" },
-      process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
-      { expiresIn: "30d" }
-    );
+    newUser._id = r.insertedId;
+    const tokens = await createTokens(newUser, RefreshSessions);
+    setSessionCookies(req, res, tokens);
 
     res.status(201).json({
-      token: accessToken,
-      refreshToken,
-      user: {
-        id: userId,
-        _id: userId,
-        name,
-        email,
-        role: normalizedRole,
-        createdAt: now,
-        ...(normalizedRole === "student" && { roll }),
-      },
+      user: toPublicUser(newUser),
     });
   } catch (e) {
-    console.error("Register error:", e);
-    const code = e.code === 11000 ? 409 : 500;
-    res.status(code).json({ message: e.message || "Internal server error" });
+    if (e.code === 11000 || e.code === "DUPLICATE_NORMALIZED_EMAIL") {
+      return res.status(409).json({ message: "Email already registered" });
+    }
+    console.error("Register error:", e.name);
+    res.status(500).json({ message: "Internal server error" });
   }
 }
 
 // Login
 async function login(req, res) {
-  const { email, password, role: requestedRole } = req.body;
+  const { email, password } = req.body || {};
 
-  if (!email || !password) {
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    typeof password !== "string" ||
+    Buffer.byteLength(password, "utf8") > 72
+  ) {
     return res.status(400).json({ message: "Email and password required" });
   }
 
@@ -176,109 +215,115 @@ async function login(req, res) {
       });
     }
 
-    const { Users } = getCollections(req);
-    const user = await Users.findOne({ email });
+    const { Users, RefreshSessions } = getCollections(req);
+    const user = await findUserByIdentifier(Users, email);
 
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({ message: "Invalid email or password" });
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    if (user.email !== normalizedEmail) {
+      await Users.updateOne(
+        { _id: user._id },
+        { $set: { email: normalizedEmail, updatedAt: new Date() } }
+      );
+      user.email = normalizedEmail;
     }
 
-    const isPwdValid = await bcrypt.compare(password, user.password);
-    if (!isPwdValid) {
-      return res.status(401).json({ message: "Invalid password" });
-    }
-
-    const normalizedUserRole = normalizeRole(user.role);
-    const normalizedRequestedRole = requestedRole
-      ? normalizeRole(requestedRole)
-      : null;
-
-    if (
-      normalizedRequestedRole &&
-      normalizedRequestedRole !== normalizedUserRole
-    ) {
-      return res.status(403).json({
-        message: `Access denied! Account (${email}) is "${normalizedUserRole}", not "${normalizedRequestedRole}". Use correct role.`,
-      });
-    }
-
-    const payload = {
-      userId: user._id.toString(),
-      email: user.email,
-      role: normalizedUserRole,
-    };
-
-    const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
-      expiresIn: process.env.JWT_EXPIRES_IN || "24h",
-    });
-
-    const refreshToken = jwt.sign(
-      { ...payload, type: "refresh" },
-      process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
-      { expiresIn: "30d" }
-    );
-
-    const { password: _, ...safeUser } = user;
+    const tokens = await createTokens(user, RefreshSessions);
+    setSessionCookies(req, res, tokens);
 
     res.status(200).json({
-      user: {
-        ...safeUser,
-        role: normalizedUserRole,
-        id: user._id.toString(),
-        _id: user._id.toString(),
-      },
-      token: accessToken,
-      refreshToken: refreshToken || accessToken,
-      role: normalizedUserRole,
+      user: toPublicUser(user),
+      role: normalizeRole(user.role),
     });
   } catch (e) {
-    console.error("Login error:", e);
-    res.status(500).json({
-      message: e?.message || "Internal server error",
-    });
+    console.error("Login error:", e.name);
+    res.status(500).json({ message: "Internal server error" });
   }
 }
 
 // Refresh token
 async function refresh(req, res) {
   try {
-    const { refreshToken } = req.body;
+    const refreshToken = req.cookies?.[
+      getClientCookieName(req.ccmsClient, "refresh")
+    ];
     if (!refreshToken) {
       return res.status(401).json({ message: "Refresh token required" });
+    }
+    const refreshSecret =
+      process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
+    if (!refreshSecret) {
+      return res.status(503).json({ message: "Authentication is unavailable" });
     }
 
     const decoded = jwt.verify(
       refreshToken,
-      process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET
+      refreshSecret,
+      {
+        algorithms: ["HS256"],
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
+      }
     );
 
-    if (decoded.type !== "refresh") {
+    if (
+      decoded.type !== "refresh" ||
+      !Number.isInteger(decoded.exp) ||
+      typeof decoded.jti !== "string" ||
+      !ObjectId.isValid(decoded.userId)
+    ) {
       return res.status(401).json({ message: "Invalid refresh token type" });
     }
 
-    const newAccessToken = jwt.sign(
-      {
-        userId: decoded.userId,
-        email: decoded.email,
-        role: decoded.role,
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "24h" }
-    );
+    const { Users, RefreshSessions } = getCollections(req);
+    const user = await Users.findOne({
+      _id: toObjectId(ObjectId, decoded.userId),
+    });
+    if (!user || (decoded.authVersion || 0) !== (user.authVersion || 0)) {
+      return res.status(401).json({ message: "Invalid or expired refresh token" });
+    }
 
-    res.json({ token: newAccessToken });
+    const consumed = await RefreshSessions.updateOne({
+      jti: decoded.jti,
+      userId: decoded.userId,
+      expiresAt: { $gt: new Date() },
+      consumedAt: { $exists: false },
+    }, {
+      $set: { consumedAt: new Date() },
+    });
+    if (!consumed.modifiedCount) {
+      return res.status(401).json({ message: "Invalid or expired refresh token" });
+    }
+
+    const tokens = await createTokens(user, RefreshSessions);
+    setSessionCookies(req, res, tokens);
+    return res.json({ user: toPublicUser(user) });
   } catch (error) {
-    console.error("Refresh token error:", error);
-    res.status(401).json({ message: "Invalid or expired refresh token" });
+    if (
+      error.name === "JsonWebTokenError" ||
+      error.name === "TokenExpiredError" ||
+      error.name === "NotBeforeError"
+    ) {
+      return res.status(401).json({ message: "Invalid or expired refresh token" });
+    }
+    console.error("Refresh token error:", error.name);
+    return res.status(503).json({ message: "Authentication is unavailable" });
   }
 }
 
 // Change password
 async function changePassword(req, res) {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body || {};
 
-    if (!currentPassword || !newPassword) {
+    if (
+      typeof currentPassword !== "string" ||
+      typeof newPassword !== "string" ||
+      !currentPassword ||
+      !newPassword
+    ) {
       return res
         .status(400)
         .json({ message: "Current and new password required" });
@@ -288,7 +333,7 @@ async function changePassword(req, res) {
       return res.status(400).json({ message: strongPasswordMessage() });
     }
 
-    const { Users, AdminLogs } = getCollections(req);
+    const { Users, AdminLogs, RefreshSessions } = getCollections(req);
 
     const user = await Users.findOne({
       _id: toObjectId(ObjectId, req.user.userId),
@@ -311,10 +356,12 @@ async function changePassword(req, res) {
 
     await Users.updateOne(
       { _id: toObjectId(ObjectId, req.user.userId) },
-      { $set: { password: hash, updatedAt: new Date() } }
+      { $set: { password: hash, updatedAt: new Date() }, $inc: { authVersion: 1 } }
     );
+    await RefreshSessions.deleteMany({ userId: req.user.userId });
+    clearSessionCookies(req, res);
 
-    if (req.user.role === "admin") {
+    if (["admin", "super-admin"].includes(req.user.role)) {
       await AdminLogs.insertOne({
         adminId: req.user.userId,
         action: "CHANGE_PASSWORD",
@@ -324,71 +371,96 @@ async function changePassword(req, res) {
 
     return res.json({ message: "Password changed successfully" });
   } catch (e) {
-    console.error("Change password error:", e);
+    console.error("Change password error:", e.name);
     return res.status(500).json({ message: "Internal server error" });
+  }
+}
+
+async function logout(req, res) {
+  try {
+    const { Users, RefreshSessions } = getCollections(req);
+    await Users.updateOne(
+      { _id: toObjectId(ObjectId, req.user.userId) },
+      { $inc: { authVersion: 1 }, $set: { updatedAt: new Date() } }
+    );
+    await RefreshSessions.deleteMany({ userId: req.user.userId });
+    clearSessionCookies(req, res);
+    return res.json({ message: "Logged out" });
+  } catch (error) {
+    console.error("Logout failed:", error.name);
+    return res.status(500).json({ message: "Unable to invalidate session" });
   }
 }
 
 async function requestPasswordReset(req, res) {
   try {
-    const { identifier } = req.body;
+    const { identifier } = req.body || {};
 
-    if (!identifier) {
+    if (typeof identifier !== "string" || !identifier.trim()) {
       return res.status(400).json({ message: "Email is required" });
     }
 
     const { Users, PasswordResets } = getCollections(req);
-
     const user = await findUserByIdentifier(Users, identifier);
-
-    if (!user) {
-      return res.status(404).json({
-        message: "No account found for the provided email address.",
-      });
+    if (user && user.email !== identifier.trim().toLowerCase()) {
+      await Users.updateOne(
+        { _id: user._id },
+        { $set: { email: identifier.trim().toLowerCase() } }
+      );
+      user.email = identifier.trim().toLowerCase();
     }
+    if (user && !(process.env.NODE_ENV === "production" && !isEmailReady())) {
+      const otp = generateOtp();
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
+      const otpHash = await bcrypt.hash(otp, getSaltRounds());
 
-    if (process.env.NODE_ENV === "production" && !isEmailReady()) {
-      return res.status(503).json({
-        message: "Password reset is temporarily unavailable. Please try again later.",
-      });
+      await PasswordResets.updateOne(
+        { userId: user._id.toString() },
+        {
+          $set: {
+            otpHash,
+            attempts: 0,
+            createdAt: now,
+            expiresAt,
+          },
+          $unset: { verifiedAt: "", resetTokenHash: "" },
+        },
+        { upsert: true }
+      );
+
+      try {
+        await sendOtpEmail(user.email, otp);
+      } catch (error) {
+        console.error(
+          "Password reset email delivery failed:",
+          error.code || "EMAIL_DELIVERY_ERROR"
+        );
+        await PasswordResets.deleteOne({
+          userId: user._id.toString(),
+          createdAt: now,
+        });
+      }
     }
-
-    const otp = generateOtp();
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 10 * 60 * 1000);
-
-    const otpHash = await bcrypt.hash(otp, getSaltRounds());
-
-    await PasswordResets.deleteMany({ userId: user._id.toString() });
-
-    await PasswordResets.insertOne({
-      userId: user._id.toString(),
-      otpHash,
-      createdAt: now,
-      expiresAt,
-    });
-
-    await sendOtpEmail(user.email, otp);
 
     return res.json({
-      message: "OTP has been sent to your registered email address.",
+      message: "If an account exists for this address, a reset code will be sent.",
     });
   } catch (e) {
-    console.error("requestPasswordReset error:", e.message, e.details || "");
-    if (isEmailDeliveryError(e)) {
-      return res.status(503).json({
-        message: "Password reset is temporarily unavailable. Please try again later.",
-      });
-    }
+    console.error("requestPasswordReset error:", e.name);
     return res.status(500).json({ message: "Internal server error" });
   }
 }
 
 async function verifyPasswordResetOtp(req, res) {
   try {
-    const { identifier, otp } = req.body;
+    const { identifier, otp } = req.body || {};
 
-    if (!identifier || !otp) {
+    if (
+      typeof identifier !== "string" ||
+      typeof otp !== "string" ||
+      !/^\d{6}$/.test(otp)
+    ) {
       return res
         .status(400)
         .json({ message: "Email and OTP are required" });
@@ -401,42 +473,71 @@ async function verifyPasswordResetOtp(req, res) {
       return res.status(400).json({ message: "Invalid email or OTP" });
     }
 
-    const reset = await PasswordResets.findOne({ userId: user._id.toString() });
+    const now = new Date();
+    const reset = await PasswordResets.findOne({
+      userId: user._id.toString(),
+      expiresAt: { $gt: now },
+      attempts: { $lt: 5 },
+      verifiedAt: { $exists: false },
+    });
     if (!reset) {
       return res.status(400).json({ message: "Invalid email or OTP" });
     }
 
-    const now = new Date();
-    if (reset.expiresAt < now) {
-      await PasswordResets.deleteOne({ _id: reset._id });
-      return res
-        .status(400)
-        .json({ message: "OTP expired. Please request a new one." });
-    }
-
     const isMatch = await bcrypt.compare(otp, reset.otpHash);
     if (!isMatch) {
-      return res.status(400).json({ message: "Invalid identifier or OTP" });
+      await PasswordResets.updateOne(
+        {
+          _id: reset._id,
+          attempts: { $lt: 5 },
+          expiresAt: { $gt: now },
+          verifiedAt: { $exists: false },
+        },
+        { $inc: { attempts: 1 } }
+      );
+      await PasswordResets.deleteOne({
+        _id: reset._id,
+        attempts: { $gte: 5 },
+        verifiedAt: { $exists: false },
+      });
+      return res.status(400).json({ message: "Invalid email or OTP" });
     }
 
-    const resetToken = jwt.sign(
-      { userId: user._id.toString(), type: "password-reset" },
-      process.env.JWT_SECRET,
-      { expiresIn: "15m" }
+    const resetToken = crypto.randomBytes(32).toString("hex");
+    const resetTokenHash = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+    const verified = await PasswordResets.updateOne(
+      {
+        _id: reset._id,
+        attempts: { $lt: 5 },
+        expiresAt: { $gt: now },
+        verifiedAt: { $exists: false },
+      },
+      { $set: { verifiedAt: now, resetTokenHash } }
     );
+    if (!verified.modifiedCount) {
+      return res.status(400).json({ message: "Invalid email or OTP" });
+    }
 
     return res.json({ message: "OTP verified", resetToken });
   } catch (e) {
-    console.error("verifyPasswordResetOtp error:", e);
+    console.error("verifyPasswordResetOtp error:", e.name);
     return res.status(500).json({ message: "Internal server error" });
   }
 }
 
 async function resetPassword(req, res) {
   try {
-    const { resetToken, newPassword } = req.body;
+    const { resetToken, newPassword } = req.body || {};
 
-    if (!resetToken || !newPassword) {
+    if (
+      typeof resetToken !== "string" ||
+      !resetToken ||
+      typeof newPassword !== "string" ||
+      !newPassword
+    ) {
       return res
         .status(400)
         .json({ message: "Reset token and new password are required" });
@@ -446,30 +547,28 @@ async function resetPassword(req, res) {
       return res.status(400).json({ message: strongPasswordMessage() });
     }
 
-    let decoded;
-    try {
-      decoded = jwt.verify(resetToken, process.env.JWT_SECRET);
-    } catch {
-      return res
-        .status(400)
-        .json({ message: "Invalid or expired reset token" });
+    const { Users, PasswordResets, RefreshSessions } = getCollections(req);
+    const resetTokenHash = crypto
+      .createHash("sha256")
+      .update(resetToken)
+      .digest("hex");
+    const now = new Date();
+    const resetResult = await PasswordResets.findOneAndDelete({
+      resetTokenHash,
+      expiresAt: { $gt: now },
+      verifiedAt: { $exists: true },
+      attempts: { $lt: 5 },
+    });
+    const reset = resetResult?.value || resetResult;
+    if (!reset) {
+      return res.status(400).json({ message: "Invalid or expired reset token" });
     }
 
-    if (decoded.type !== "password-reset") {
-      return res.status(400).json({ message: "Invalid reset token type" });
-    }
-
-    const userId = decoded.userId;
-
-    const { Users, PasswordResets } = getCollections(req);
-
+    const userId = reset.userId;
     const user = await Users.findOne({
       _id: toObjectId(ObjectId, userId),
     });
-
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
+    if (!user) return res.status(400).json({ message: "Invalid reset request" });
 
     const isSamePassword = await bcrypt.compare(newPassword, user.password);
     if (isSamePassword) {
@@ -482,88 +581,145 @@ async function resetPassword(req, res) {
 
     const result = await Users.updateOne(
       { _id: toObjectId(ObjectId, userId) },
-      { $set: { password: hash, updatedAt: new Date() } }
+      {
+        $set: { password: hash, updatedAt: new Date() },
+        $inc: { authVersion: 1 },
+      }
     );
 
-  if (!result.matchedCount) {
-    return res.status(404).json({ message: "User not found" });
-  }
-
-  if (!result.modifiedCount) {
-    return res
-      .status(400)
-      .json({ message: "Password was not changed. Try a different password." });
-  }
-
-    await PasswordResets.deleteMany({ userId });
+    if (!result.matchedCount) {
+      return res.status(400).json({ message: "Invalid reset request" });
+    }
+    if (!result.modifiedCount) {
+      return res.status(400).json({ message: "Password was not changed" });
+    }
+    await RefreshSessions.deleteMany({ userId });
+    clearSessionCookies(req, res);
 
     return res.json({ message: "Password reset successfully" });
   } catch (e) {
-    console.error("resetPassword error:", e);
+    console.error("resetPassword error:", e.name);
     return res.status(500).json({ message: "Internal server error" });
   }
 }
 
-// Admin session code
-async function createAdminSessionCode(req, res) {
+// A short-lived code moves an authenticated session between the login app and role app.
+async function createSessionCode(req, res) {
   try {
-    const { token, refreshToken, user } = req.body;
-
-    if (!token || !user || user.role !== "admin") {
-      return res.status(400).json({ message: "Invalid admin session data" });
+    const { SessionCodes } = getCollections(req);
+    if (!["student", "admin", "super-admin"].includes(req.user.role)) {
+      return res.status(403).json({ message: "This account cannot start a session" });
     }
 
-    const code = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
-    oneTimeCodes.set(code, {
-      token,
-      refreshToken: refreshToken || null,
-      user,
-      createdAt: Date.now(),
+    const code = crypto.randomBytes(32).toString("base64url");
+    const now = new Date();
+    await SessionCodes.insertOne({
+      codeHash: crypto.createHash("sha256").update(code).digest("hex"),
+      userId: req.user.userId,
+      purpose: "login-transfer",
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 2 * 60 * 1000),
     });
-
-    console.log("➕ One-time code generated for admin:", user.email);
 
     res.json({ code });
   } catch (error) {
-    console.error("Session code generation error:", error);
-    res.status(500).json({ message: "Failed to generate session code" });
+    console.error("Session code generation error:", error.name);
+    res.status(500).json({ message: "Failed to start session" });
   }
 }
 
-async function exchangeAdminCode(req, res) {
+async function exchangeSessionCode(req, res) {
   try {
-    const { code } = req.body;
+    const { code } = req.body || {};
 
-    if (!code) {
-      return res.status(400).json({ message: "Code required" });
+    if (typeof code !== "string" || code.length > 128 || !code) {
+      return res.status(400).json({ message: "Invalid or expired code" });
     }
 
-    const sessionData = oneTimeCodes.get(code);
-
-    if (!sessionData) {
+    const { SessionCodes, Users, RefreshSessions } = getCollections(req);
+    const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+    const result = await SessionCodes.findOneAndDelete({
+      codeHash,
+      purpose: "login-transfer",
+      expiresAt: { $gt: new Date() },
+    });
+    const sessionCode = result?.value || result;
+    if (!sessionCode || !ObjectId.isValid(sessionCode.userId)) {
       return res.status(401).json({ message: "Invalid or expired code" });
     }
 
-    const age = Date.now() - sessionData.createdAt;
-
-    if (age > 2 * 60 * 1000) {
-      oneTimeCodes.delete(code);
-      return res.status(401).json({ message: "Code expired" });
+    const user = await Users.findOne({
+      _id: toObjectId(ObjectId, sessionCode.userId),
+    });
+    if (!user) {
+      return res.status(401).json({ message: "Invalid or expired code" });
+    }
+    if (
+      (req.ccmsClient === "admin" &&
+        !["admin", "super-admin"].includes(normalizeRole(user.role))) ||
+      (req.ccmsClient === "portal" && normalizeRole(user.role) !== "student")
+    ) {
+      return res.status(403).json({ message: "Account cannot access this portal" });
     }
 
-    oneTimeCodes.delete(code);
-
-    console.log("✅ Code exchanged for admin:", sessionData.user.email);
+    const tokens = await createTokens(user, RefreshSessions);
+    setSessionCookies(req, res, tokens);
 
     res.json({
-      token: sessionData.token,
-      refreshToken: sessionData.refreshToken,
-      user: sessionData.user,
+      user: toPublicUser(user),
     });
   } catch (error) {
-    console.error("Code exchange error:", error);
-    res.status(500).json({ message: "Failed to exchange code" });
+    console.error("Code exchange error:", error.name);
+    res.status(500).json({ message: "Failed to establish session" });
+  }
+}
+
+async function getCsrfToken(req, res) {
+  return res.json({ csrfToken: issueCsrfToken(req, res) });
+}
+
+async function getSession(req, res) {
+  const { Users } = getCollections(req);
+  const user = await Users.findOne({
+    _id: toObjectId(ObjectId, req.user.userId),
+  });
+  if (!user) return res.status(401).json({ message: "Invalid or expired session" });
+  return res.json({ user: toPublicUser(user) });
+}
+
+async function migrateLegacySession(req, res) {
+  try {
+    const { LegacySessionMigrations, RefreshSessions, Users } =
+      getCollections(req);
+    const match = /^Bearer ([^\s]+)$/.exec(req.get("Authorization") || "");
+    if (!match || !req.tokenPayload?.exp) {
+      return res.status(401).json({ message: "Legacy session is invalid" });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(match[1]).digest("hex");
+    try {
+      await LegacySessionMigrations.insertOne({
+        tokenHash,
+        userId: req.user.userId,
+        migratedAt: new Date(),
+        expiresAt: new Date(req.tokenPayload.exp * 1000),
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(401).json({ message: "Legacy session was already migrated" });
+      }
+      throw error;
+    }
+
+    const user = await Users.findOne({
+      _id: toObjectId(ObjectId, req.user.userId),
+    });
+    const tokens = await createTokens(user, RefreshSessions);
+    setSessionCookies(req, res, tokens);
+    return res.json({ user: toPublicUser(user) });
+  } catch (error) {
+    console.error("Legacy session migration failed:", error.name);
+    return res.status(500).json({ message: "Unable to migrate this session" });
   }
 }
 
@@ -572,8 +728,12 @@ module.exports = {
   login,
   refresh,
   changePassword,
-  createAdminSessionCode,
-  exchangeAdminCode,
+  logout,
+  createSessionCode,
+  exchangeSessionCode,
+  getCsrfToken,
+  getSession,
+  migrateLegacySession,
   requestPasswordReset,
   verifyPasswordResetOtp,
   resetPassword,
