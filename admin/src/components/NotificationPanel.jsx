@@ -7,21 +7,33 @@ import {
   RiTimeLine,
   RiErrorWarningLine,
   RiCloseLine,
+  RiRefreshLine,
 } from "react-icons/ri";
 import {
-  getUnreadComplaints,
+  getAdminNotifications,
+  getUnreadNotificationCount,
+  markAllNotificationsRead,
   markComplaintAsRead,
-  getAllComplaints,
-} from "../api"; // ✅ use admin APIs
-import { getAdminToken } from "../utils/tokenUtils";
+} from "../api";
+import { useToast } from "../hooks/useToast";
+import ConfirmDialog from "./ConfirmDialog";
+import {
+  getNotificationPollingInterval,
+  startNotificationCountPolling,
+} from "../utils/notificationPolling";
 
 export default function NotificationPanel() {
   const navigate = useNavigate();
+  const { error: showError } = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const panelRef = useRef(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const notificationsRequest = useRef(false);
 
   const colorClasses = {
     blue: "bg-blue-500 text-white shadow-blue-200 dark:shadow-blue-900/50",
@@ -29,50 +41,17 @@ export default function NotificationPanel() {
     red: "bg-red-500 text-white shadow-red-200 dark:shadow-red-900/50",
   };
 
-  /* =========================================================
-     🧩 FETCH NOTIFICATIONS (UNREAD FIRST, THEN FALLBACK)
-  ========================================================= */
   const fetchNotifications = useCallback(async () => {
-    console.log("🔔 Fetching admin notifications...");
+    if (notificationsRequest.current) return;
+    notificationsRequest.current = true;
+    setLoading(true);
     try {
-      const token = getAdminToken() || localStorage.getItem("token");
-
-      if (!token) {
-        console.log("No admin token found in localStorage");
-        return;
+      const result = await getAdminNotifications();
+      if (!Array.isArray(result.notifications)) {
+        throw new Error("Invalid notification response");
       }
 
-      setLoading(true);
-
-      // ✅ 1. Try unread complaints endpoint (admin route)
-      let complaints = [];
-      try {
-        complaints = await getUnreadComplaints(token);
-        console.log("Unread complaints from API:", complaints);
-      } catch (err) {
-        console.warn(
-          "Unread complaints API failed, falling back to all complaints:",
-          err
-        );
-        // ✅ 2. Fallback: use all complaints, newest first
-        complaints = await getAllComplaints(token);
-      }
-
-      if (!Array.isArray(complaints)) {
-        console.error("Expected an array of complaints, but got:", complaints);
-        setNotifications([]);
-        setUnreadCount(0);
-        return;
-      }
-
-      if (complaints.length === 0) {
-        console.log("No complaints returned for notifications.");
-        setNotifications([]);
-        setUnreadCount(0);
-        return;
-      }
-
-      const formatted = complaints
+      const formatted = result.notifications
         .map((c) => {
           const status = (c.status || "").toString().toLowerCase().trim();
           const priority = (c.priority || "").toString().toLowerCase().trim();
@@ -117,10 +96,7 @@ export default function NotificationPanel() {
 
           const dateValue = c.createdAt || c.submittedAt || c.date;
           const time = new Date(dateValue);
-          if (isNaN(time.getTime())) {
-            console.warn("Invalid notification date:", dateValue);
-            return null;
-          }
+          if (isNaN(time.getTime())) return null;
 
           return {
             id: c._id || c.id,
@@ -133,100 +109,83 @@ export default function NotificationPanel() {
             read: c.readByAdmin || false,
           };
         })
-        .filter(Boolean)
-        .sort((a, b) => new Date(b.time) - new Date(a.time));
-
-      console.log("Formatted notification list:", formatted);
+          .filter(Boolean);
 
       setNotifications(formatted);
-      setUnreadCount(formatted.filter((n) => !n.read).length);
-    } catch (err) {
-      console.error("Failed to load notifications:", err);
-      setNotifications([]);
-      setUnreadCount(0);
+      setUnreadCount(
+        Number.isInteger(result.unreadCount)
+          ? result.unreadCount
+          : formatted.filter((n) => !n.read).length
+      );
+    } catch {
+      showError("Unable to load notifications. Please try again.");
     } finally {
+      notificationsRequest.current = false;
       setLoading(false);
     }
+  }, [showError]);
+
+  useEffect(() => {
+    const intervalMs = getNotificationPollingInterval(
+      import.meta.env.VITE_NOTIFICATION_POLL_INTERVAL_MS
+    );
+    return startNotificationCountPolling({
+      fetchCount: async () => {
+        const result = await getUnreadNotificationCount();
+        return result.count;
+      },
+      onCount: setUnreadCount,
+      intervalMs,
+    });
   }, []);
 
-  // ✅ Fetch when token is available and periodically refresh
   useEffect(() => {
-    const checkAndFetch = () => {
-      const token = getAdminToken() || localStorage.getItem("token");
-      if (token) {
-        fetchNotifications();
-      }
-    };
-
-    // Wait a bit for auth to move from URL → localStorage
-    const timer = setTimeout(checkAndFetch, 600);
-
-    const interval = setInterval(() => {
-      const token = getAdminToken() || localStorage.getItem("token");
-      if (token) fetchNotifications();
-    }, 30000); // 30 seconds
-
-    return () => {
-      clearTimeout(timer);
-      clearInterval(interval);
-    };
-  }, [fetchNotifications]);
+    if (isOpen) void fetchNotifications();
+  }, [isOpen, fetchNotifications]);
 
   /* =========================================================
      🧩 MARK SINGLE NOTIFICATION AS READ (BACKEND + UI)
   ========================================================= */
   const markAsRead = async (id) => {
     try {
-      const token = getAdminToken() || localStorage.getItem("token");
-      if (!token) return;
-
-      // ✅ Call backend route: PATCH /complaints/admin/:id/read
-      await markComplaintAsRead(id, token);
-
-      // Update local state optimistically
-      setNotifications((prev) => {
-        const updated = prev.map((n) =>
-          n.id === id ? { ...n, read: true } : n
-        );
-        setUnreadCount(updated.filter((n) => !n.read).length);
-        return updated;
-      });
-
-      console.log("✅ Notification marked as read:", id);
-    } catch (err) {
-      console.error("❌ Failed to mark notification as read:", err);
-      // Reload from server to stay in sync
-      fetchNotifications();
+      await markComplaintAsRead(id);
+      const wasUnread = notifications.some(
+        (notification) => notification.id === id && !notification.read
+      );
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+      );
+      if (wasUnread) setUnreadCount((count) => Math.max(0, count - 1));
+    } catch {
+      showError("Unable to mark this notification as read.");
     }
   };
 
-  /* =========================================================
-     🧩 MARK ALL NOTIFICATIONS AS READ
-  ========================================================= */
   const markAllAsRead = async () => {
+    setBulkUpdating(true);
     try {
-      const token = getAdminToken() || localStorage.getItem("token");
-      if (!token) return;
-
-      const unreadNotifications = notifications.filter((n) => !n.read);
-      await Promise.all(
-        unreadNotifications.map((n) => markComplaintAsRead(n.id, token))
-      );
-
+      await markAllNotificationsRead();
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       setUnreadCount(0);
-      console.log("✅ All notifications marked as read");
-    } catch (err) {
-      console.error("Failed to mark all as read:", err);
-      fetchNotifications();
+    } catch {
+      showError("Unable to mark notifications as read. Please retry.");
+    } finally {
+      setBulkUpdating(false);
     }
   };
 
-  const clearAll = () => {
-    if (window.confirm("Are you sure you want to clear all notifications?")) {
+  const clearAll = async () => {
+    setClearing(true);
+    try {
+      await markAllNotificationsRead();
       setNotifications([]);
       setIsOpen(false);
       setUnreadCount(0);
+      setConfirmClear(false);
+    } catch {
+      showError("Unable to clear notifications. Please retry.");
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -270,7 +229,7 @@ export default function NotificationPanel() {
     <div className="relative" ref={panelRef}>
       {/* Bell Button */}
       <button
-  onClick={() => setIsOpen(!isOpen)}
+  onClick={() => setIsOpen((open) => !open)}
   className="relative p-2 rounded-lg hover:bg-indigo-600/20 dark:hover:bg-gray-700 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-400 dark:focus:ring-gray-500 group"
   aria-label="Notifications"
 >
@@ -308,11 +267,22 @@ export default function NotificationPanel() {
               </div>
               <button
                 onClick={() => setIsOpen(false)}
+                aria-label="Close notifications"
                 className="p-1.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg transition-colors"
               >
                 <RiCloseLine className="h-6 w-6 text-gray-500 dark:text-gray-400" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => void fetchNotifications()}
+              disabled={loading}
+              className="mb-2 inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:text-indigo-300 dark:hover:bg-gray-700"
+              aria-label="Refresh notifications"
+            >
+              <RiRefreshLine className={loading ? "animate-spin" : ""} />
+              Refresh
+            </button>
 
             <div className="flex items-center justify-between gap-2 flex-wrap">
               {unreadCount > 0 ? (
@@ -333,9 +303,10 @@ export default function NotificationPanel() {
                     <>
                       <button
                         onClick={markAllAsRead}
+                        disabled={bulkUpdating || clearing}
                         className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 font-semibold hover:underline whitespace-nowrap"
                       >
-                        Mark all read
+                        {bulkUpdating ? "Marking..." : "Mark all read"}
                       </button>
                       <span className="text-gray-300 dark:text-gray-600 hidden sm:inline">
                         •
@@ -343,7 +314,8 @@ export default function NotificationPanel() {
                     </>
                   )}
                   <button
-                    onClick={clearAll}
+                    onClick={() => setConfirmClear(true)}
+                    disabled={bulkUpdating || clearing}
                     className="text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-semibold hover:underline whitespace-nowrap"
                   >
                     Clear all
@@ -443,6 +415,15 @@ export default function NotificationPanel() {
           )}
         </div>
       )}
+      <ConfirmDialog
+        isOpen={confirmClear}
+        title="Clear notifications?"
+        message="This marks all of your complaints as read and clears this notification list."
+        confirmLabel="Clear all"
+        isLoading={clearing}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={clearAll}
+      />
     </div>
   );
 }
