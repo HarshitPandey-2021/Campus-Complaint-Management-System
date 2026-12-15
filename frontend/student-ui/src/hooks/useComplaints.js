@@ -12,8 +12,8 @@ export const useComplaints = () => {
   const fetchComplaints = async () => {
     setLoading(true);
     try {
-      const data = await getAllComplaints();
-      setComplaints(data);
+      const response = await getAllComplaints({ page: 1, limit: 20 });
+      setComplaints(Array.isArray(response?.items) ? response.items : []);
     } catch (err) {
       console.error("Error fetching complaints:", err);
     } finally {
@@ -23,8 +23,9 @@ export const useComplaints = () => {
 
   const addComplaint = async (complaintData) => {
     try {
-      const newComplaint = await createComplaint(complaintData);
-      setComplaints((prev) => [...prev, newComplaint]);
+      await createComplaint(complaintData);
+      // Reload from backend so the section auto-refreshes with correct ordering
+      await fetchComplaints();
     } catch (err) {
       console.error("Error creating complaint:", err);
     }

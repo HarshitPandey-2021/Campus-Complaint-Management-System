@@ -1,67 +1,104 @@
-// src/context/AuthContext.jsx
-import React, { createContext, useState, useEffect } from 'react';
+import React, { createContext, useState, useEffect } from "react";
+import {
+  exchangeSessionCode,
+  getHomeURL,
+  logoutSession,
+  receiveSessionTransferCode,
+  restoreSession,
+} from "../api.js";
 
-export const AuthContext = createContext();
+export const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
-  // Mock user data (Student example)
-  const [user, setUser] = useState({
-    id: 1,
-    name: "Rahul Sharma",
-    email: "rahul@college.edu",
-    role: "student", // or "faculty"
-    rollNo: "2021CS101",
-    department: "Computer Science",
-    phone: "+91 9876543210",
-    avatar: null
-  });
+export default function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  // For testing Faculty role, uncomment this:
-  // const [user, setUser] = useState({
-  //   id: 2,
-  //   name: "Dr. Priya Patel",
-  //   email: "priya@college.edu",
-  //   role: "faculty",
-  //   employeeId: "FAC2019042",
-  //   department: "Computer Science",
-  //   designation: "Assistant Professor",
-  //   phone: "+91 9876543211",
-  //   avatar: null
-  // });
-
-  const [isAuthenticated, setIsAuthenticated] = useState(true);
-
-  const login = (userData) => {
-    setUser(userData);
-    setIsAuthenticated(true);
-    localStorage.setItem('user', JSON.stringify(userData));
-  };
-
-  const logout = () => {
-    setUser(null);
-    setIsAuthenticated(false);
-    localStorage.removeItem('user');
-    window.location.href = '/'; // Redirect to login (when implemented)
-  };
-
-  const updateUser = (updates) => {
-    const updatedUser = { ...user, ...updates };
-    setUser(updatedUser);
-    localStorage.setItem('user', JSON.stringify(updatedUser));
-  };
-
-  // Load user from localStorage on mount
   useEffect(() => {
-    const storedUser = localStorage.getItem('user');
-    if (storedUser) {
-      setUser(JSON.parse(storedUser));
-      setIsAuthenticated(true);
+    let active = true;
+    const handleExpired = () => {
+      setUser(null);
+      setIsAuthenticated(false);
+    };
+    window.addEventListener("ccms:session-expired", handleExpired);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("code") || url.searchParams.has("auth")) {
+      url.searchParams.delete("code");
+      url.searchParams.delete("auth");
+      window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
     }
+
+    async function initializeSession() {
+      try {
+        let sessionUser = null;
+        const code = await receiveSessionTransferCode();
+        if (code) {
+          sessionUser = await exchangeSessionCode(code);
+          if (sessionUser?.role !== "student") {
+            throw new Error("This account cannot access the student portal");
+          }
+        } else {
+          sessionUser = await restoreSession();
+        }
+
+        if (active) {
+          setUser(sessionUser);
+          setIsAuthenticated(Boolean(sessionUser));
+        }
+      } catch {
+        if (active) {
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    initializeSession();
+    return () => {
+      active = false;
+      window.removeEventListener("ccms:session-expired", handleExpired);
+    };
   }, []);
 
+  function login(userData) {
+    if (userData?.role !== "student") {
+      throw new Error("Student access only");
+    }
+    setUser(userData);
+    setIsAuthenticated(true);
+  }
+
+  async function logout() {
+    try {
+      await logoutSession();
+    } finally {
+      setUser(null);
+      setIsAuthenticated(false);
+      window.location.href = getHomeURL();
+    }
+  }
+
+  function updateUser(updates) {
+    if (user) setUser({ ...user, ...updates });
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="text-xl font-semibold text-gray-600 dark:text-gray-400">
+          Loading...
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated, login, logout, updateUser }}>
+    <AuthContext.Provider
+      value={{ user, isAuthenticated, login, logout, updateUser }}
+    >
       {children}
     </AuthContext.Provider>
   );
-};
+}
