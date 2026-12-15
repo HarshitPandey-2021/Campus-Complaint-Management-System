@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useToast } from './useToast';
 
 export default function useKeyboardShortcuts() {
   const navigate = useNavigate();
+  const { info } = useToast();
 
   useEffect(() => {
     const handleKeyPress = (event) => {
@@ -56,11 +58,11 @@ export default function useKeyboardShortcuts() {
           'Alt + P → Profile',
           '? → Show this help'
         ];
-        alert('⌨️ Keyboard Shortcuts:\n\n' + shortcuts.join('\n'));
+        info(`Keyboard shortcuts: ${shortcuts.join(" · ")}`, 7000);
       }
     };
 
     document.addEventListener('keydown', handleKeyPress);
     return () => document.removeEventListener('keydown', handleKeyPress);
-  }, [navigate]);
+  }, [navigate, info]);
 }   
