@@ -1,47 +1,72 @@
 // src/components/user/ImageUpload.jsx
-import React, { useRef } from 'react';
-import { RiImageAddLine, RiCloseLine, RiImage2Line } from 'react-icons/ri';
+import React, { useEffect, useRef, useState } from 'react';
+import { RiImageAddLine, RiCloseLine } from 'react-icons/ri';
+import { useToast } from '../../hooks/useToast';
+import {
+  compressImageFile,
+  getImageCountError,
+  getImageValidationError,
+} from '../../utils/imageCompression';
 
 const ImageUpload = ({ images, setImages }) => {
   const fileInputRef = useRef(null);
+  const processingRef = useRef(false);
+  const previewUrls = useRef(new Set());
+  const [processing, setProcessing] = useState(false);
+  const { error: showError } = useToast();
 
-  const handleImageChange = (e) => {
+  useEffect(
+    () => () => {
+      previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrls.current.clear();
+    },
+    []
+  );
+
+  const handleImageChange = async (e) => {
     const files = Array.from(e.target.files);
-    
-    // Validate: max 3 images
-    if (images.length + files.length > 3) {
-      alert('Maximum 3 images allowed');
+    e.target.value = '';
+    if (processingRef.current) return;
+    const countError = getImageCountError(images.length, files.length);
+    if (countError) {
+      showError(countError);
       return;
     }
 
-    // Validate each file
-    const validFiles = files.filter(file => {
-      // Check type
-      if (!['image/jpeg', 'image/jpg', 'image/png'].includes(file.type)) {
-        alert(`${file.name} is not a valid image (only JPG/PNG allowed)`);
-        return false;
+    processingRef.current = true;
+    setProcessing(true);
+    const newImages = [];
+    try {
+      for (const file of files) {
+        const validationError = getImageValidationError(file);
+        if (validationError) {
+          showError(`${file.name}: ${validationError}`);
+          continue;
+        }
+        try {
+          const compressed = await compressImageFile(file);
+          const preview = URL.createObjectURL(compressed);
+          previewUrls.current.add(preview);
+          newImages.push({
+            file: compressed,
+            preview,
+            name: file.name,
+          });
+        } catch (compressionError) {
+          showError(`${file.name}: ${compressionError.message}`);
+        }
       }
-      // Check size (2MB max)
-      if (file.size > 2 * 1024 * 1024) {
-        alert(`${file.name} exceeds 2MB limit`);
-        return false;
-      }
-      return true;
-    });
-
-    // Create previews
-    const newImages = validFiles.map(file => ({
-      file,
-      preview: URL.createObjectURL(file),
-      name: file.name
-    }));
-
-    setImages(prev => [...prev, ...newImages]);
+      setImages((previous) => [...previous, ...newImages]);
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
   };
 
   const removeImage = (index) => {
     setImages(prev => {
       const newImages = [...prev];
+      previewUrls.current.delete(newImages[index].preview);
       URL.revokeObjectURL(newImages[index].preview); // Clean up
       newImages.splice(index, 1);
       return newImages;
@@ -54,27 +79,28 @@ const ImageUpload = ({ images, setImages }) => {
         Upload Images (Optional)
       </label>
       <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-        Max 3 images • JPG/PNG only • 2MB per image
+        Max 3 images • JPG, PNG, or WebP • compressed to about 300 KB each
       </p>
 
       {/* Upload Button */}
       {images.length < 3 && (
         <button
           type="button"
+          disabled={processing}
           onClick={() => fileInputRef.current?.click()}
           className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg text-gray-600 dark:text-gray-400 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all"
         >
           <RiImageAddLine className="h-5 w-5" />
-          <span className="text-sm font-semibold">Add Image ({images.length}/3)</span>
+          <span className="text-sm font-semibold">{processing ? 'Compressing...' : `Add Image (${images.length}/3)`}</span>
         </button>
       )}
 
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/jpg,image/png"
+        accept="image/jpeg,image/png,image/webp"
         multiple
-        onChange={handleImageChange}
+        onChange={(event) => void handleImageChange(event)}
         className="hidden"
       />
 
@@ -94,6 +120,7 @@ const ImageUpload = ({ images, setImages }) => {
               <button
                 type="button"
                 onClick={() => removeImage(index)}
+                aria-label={`Remove image ${index + 1}`}
                 className="absolute top-2 right-2 p-1.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
               >
                 <RiCloseLine className="h-4 w-4" />

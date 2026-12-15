@@ -1,5 +1,6 @@
 // src/components/ComplaintTable.jsx - BEAUTIFUL & RESPONSIVE
 import React, { useState, useMemo } from "react";
+import PrivateImage from "./PrivateImage";
 import {
   RiEyeLine,
   RiArrowUpSLine,
@@ -13,18 +14,31 @@ import {
 import Badge from "./Badge";
 import EmptyState from "./EmptyState";
 
-const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
-  const [sortConfig, setSortConfig] = useState({
+const ComplaintTable = ({
+  complaints = [],
+  onRowClick,
+  onActionClick,
+  sortConfig: controlledSortConfig,
+  onSortChange,
+}) => {
+  const [localSortConfig, setLocalSortConfig] = useState({
     key: "submittedAt",
     direction: "desc",
   });
+  const sortConfig = controlledSortConfig || localSortConfig;
 
   // Sort handler
   const handleSort = (key) => {
-    setSortConfig((prev) => ({
+    const updated = {
       key,
-      direction: prev.key === key && prev.direction === "asc" ? "desc" : "asc",
-    }));
+      direction:
+        sortConfig.key === key && sortConfig.direction === "asc" ? "desc" : "asc",
+    };
+    if (onSortChange) {
+      onSortChange(updated);
+    } else {
+      setLocalSortConfig(updated);
+    }
   };
 
   // Format date - full version
@@ -69,6 +83,7 @@ const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
   // Sorted complaints
   const sortedComplaints = useMemo(() => {
     const data = [...complaints];
+    if (onSortChange) return data;
     const { key, direction } = sortConfig;
     if (!key) return data;
 
@@ -111,7 +126,7 @@ const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
       if (aVal > bVal) return 1 * dir;
       return 0;
     });
-  }, [complaints, sortConfig]);
+  }, [complaints, sortConfig, onSortChange]);
 
   // Handle view click
   const handleViewClick = (e, complaint) => {
@@ -252,7 +267,7 @@ const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
                       {/* Thumbnail */}
                       <div className="flex-shrink-0 w-10 h-10 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700 flex items-center justify-center">
                         {hasImage ? (
-                          <img
+                          <PrivateImage
                             src={complaint.images[0]}
                             alt=""
                             className="w-full h-full object-cover"
@@ -385,7 +400,7 @@ const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
                     <div className="flex items-center gap-2">
                       <div className="flex-shrink-0 w-8 h-8 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700 flex items-center justify-center">
                         {hasImage ? (
-                          <img src={complaint.images[0]} alt="" className="w-full h-full object-cover" />
+                          <PrivateImage src={complaint.images[0]} alt="" className="w-full h-full object-cover" />
                         ) : (
                           <RiImageLine className="w-4 h-4 text-gray-400" />
                         )}
@@ -441,7 +456,7 @@ const ComplaintTable = ({ complaints = [], onRowClick, onActionClick }) => {
               <div className="flex-shrink-0 relative">
                 <div className="w-12 h-12 rounded-xl overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-700 dark:to-gray-800 flex items-center justify-center shadow-sm">
                   {hasImage ? (
-                    <img
+                    <PrivateImage
                       src={complaint.images[0]}
                       alt=""
                       className="w-full h-full object-cover"

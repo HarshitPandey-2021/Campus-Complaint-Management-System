@@ -1,19 +1,26 @@
 // src/pages/Complaints.jsx - CLEAN VERSION (Excel spacing + print ready)
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+} from "react";
 import { useLocation } from "react-router-dom";
 import ComplaintFilters from "../components/ComplaintFilters";
 import ComplaintTable from "../components/ComplaintTable";
-import ComplaintDetails from "../components/ComplaintDetails";
 import Loading from "../components/Loading";
 import EmptyState from "../components/EmptyState";
 import { useToast } from "../hooks/useToast";
 import {
   getAllComplaints,
+  getAllComplaintsForExport,
   updateComplaintStatus,
   getComplaintById,
 } from "../api";
-import { getAdminToken } from "../utils/tokenUtils";
 import {
   RiDownloadLine,
   RiPrinterLine,
@@ -23,6 +30,9 @@ import {
 } from "react-icons/ri";
 import { exportToExcel, exportToPrint } from "../utils/exportUtils";
 import { logActivity, ACTIVITY_TYPES } from "../services/activityLogger";
+import PaginationControls from "../components/PaginationControls";
+
+const ComplaintDetails = lazy(() => import("../components/ComplaintDetails"));
 
 const Complaints = () => {
   const location = useLocation();
@@ -43,9 +53,20 @@ const Complaints = () => {
   }, [location.state]);
 
   const [complaints, setComplaints] = useState([]);
-  const [filteredComplaints, setFilteredComplaints] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
   const [filters, setFilters] = useState(initialFilters);
+  const [page, setPage] = useState(1);
+  const [listMeta, setListMeta] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+  });
+  const [sortConfig, setSortConfig] = useState({
+    key: "submittedAt",
+    direction: "desc",
+  });
+  const [refreshKey, setRefreshKey] = useState(0);
   const [selectedComplaint, setSelectedComplaint] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -54,172 +75,85 @@ const Complaints = () => {
   );
   const [lastUpdated, setLastUpdated] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const token = getAdminToken() || localStorage.getItem("token");
-
-  const applyFilters = useCallback((complaintsToFilter, currentFilters) => {
-    let filtered = [...complaintsToFilter];
-
-    if (currentFilters.status && currentFilters.status !== "All") {
-      filtered = filtered.filter(
-        (c) => (c.status || c.Status || "").toString() === currentFilters.status
-      );
-    }
-
-    if (currentFilters.priority && currentFilters.priority !== "all") {
-      const target = currentFilters.priority.toLowerCase();
-      filtered = filtered.filter((c) => {
-        const p = (c.priority || c.Priority || "").toString().toLowerCase();
-        if (target === "high") return p.includes("high") || p.includes("urgent");
-        if (target === "medium") return p.includes("medium");
-        if (target === "low") return p.includes("low");
-        return true;
-      });
-    }
-
-    if (currentFilters.search && currentFilters.search.trim() !== "") {
-      const term = currentFilters.search.toLowerCase();
-      filtered = filtered.filter((c) => {
-        const title = (c.title || c.subject || "").toString().toLowerCase();
-        const desc = (c.description || "").toString().toLowerCase();
-        const cat = (c.category || c.department || "").toString().toLowerCase();
-        const loc = (c.location || "").toString().toLowerCase();
-        const name = (c.submittedBy || c.name || "").toString().toLowerCase();
-        return (
-          title.includes(term) ||
-          desc.includes(term) ||
-          cat.includes(term) ||
-          loc.includes(term) ||
-          name.includes(term)
-        );
-      });
-    }
-
-    if (currentFilters.dateRange && currentFilters.dateRange !== "all") {
-      const now = new Date();
-      let threshold = new Date();
-
-      if (currentFilters.dateRange === "week") {
-        threshold.setDate(now.getDate() - 7);
-      } else if (currentFilters.dateRange === "month") {
-        threshold.setDate(now.getDate() - 30);
-      } else if (currentFilters.dateRange === "today") {
-        threshold = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      }
-
-      filtered = filtered.filter((c) => {
-        const date = new Date(c.createdAt || c.submittedAt || c.date);
-        if (isNaN(date)) return false;
-
-        if (currentFilters.dateRange === "today") {
-          const complaintDate = new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate()
-          );
-          return complaintDate.getTime() === threshold.getTime();
-        }
-
-        return date >= threshold;
-      });
-    }
-
-    setFilteredComplaints(filtered);
-  }, []);
+  const hasLoadedRef = useRef(false);
+  const filteredComplaints = complaints;
 
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
     const fetchComplaints = async () => {
       try {
-        setIsLoading(true);
-
-        if (!token) {
-          error("❌ No authentication token found");
-          setIsLoading(false);
-          return;
-        }
-
-        const response = await getAllComplaints();
-
-        if (!Array.isArray(response)) {
-          console.error("Response is not an array:", response);
-          setComplaints([]);
-          setFilteredComplaints([]);
-          setIsLoading(false);
-          return;
-        }
-
-        setComplaints(response);
-        applyFilters(response, initialFilters);
+        if (!hasLoadedRef.current) setIsLoading(true);
+        setIsFetching(true);
+        const response = await getAllComplaints({
+          ...filters,
+          page,
+          limit: 20,
+          sortBy: sortConfig.key,
+          direction: sortConfig.direction,
+          signal: controller.signal,
+        });
+        if (!active) return;
+        setComplaints(response.items);
+        setListMeta(response);
+        hasLoadedRef.current = true;
+        if (response.page !== page) setPage(response.page);
         setLastUpdated(new Date());
       } catch (err) {
-        console.error("Error fetching complaints:", err);
-        error("❌ Failed to fetch complaints from the server.");
-        setComplaints([]);
-        setFilteredComplaints([]);
+        if (err.name !== "AbortError") {
+          console.error("Error fetching complaints:", err);
+          error("Failed to fetch complaints from the server.");
+          setComplaints([]);
+          setListMeta({ page: 1, limit: 20, total: 0 });
+        }
       } finally {
-        setIsLoading(false);
+        if (active) {
+          hasLoadedRef.current = true;
+          setIsLoading(false);
+          setIsFetching(false);
+          setIsRefreshing(false);
+        }
       }
     };
 
-    if (token) {
-      fetchComplaints();
-    }
-  }, [token, applyFilters, initialFilters, error]);
-
-  const refreshComplaints = useCallback(
-    async (showSpinner = false) => {
-      try {
-        if (showSpinner) {
-          setIsRefreshing(true);
-        }
-
-        if (!token) {
-          return;
-        }
-
-        const refreshed = await getAllComplaints();
-
-        if (Array.isArray(refreshed)) {
-          setComplaints(refreshed);
-          applyFilters(refreshed, filters);
-          setLastUpdated(new Date());
-        }
-      } catch (err) {
-        console.error("Error refreshing complaints:", err);
-        error("⚠️ Failed to refresh complaints list.");
-      } finally {
-        setIsRefreshing(false);
-      }
-    },
-    [token, applyFilters, filters, error]
-  );
+    fetchComplaints();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [error, filters, page, refreshKey, sortConfig]);
 
   useEffect(() => {
-    if (!token) return;
-
     const interval = setInterval(() => {
-      // Background auto-refresh without blocking UI
-      refreshComplaints(false);
+      setRefreshKey((current) => current + 1);
     }, 60000);
 
     return () => clearInterval(interval);
-  }, [token, refreshComplaints]);
-
-  useEffect(() => {
-    applyFilters(complaints, filters);
-  }, [filters, complaints, applyFilters]);
+  }, []);
 
   const handleFilterChange = useCallback((newFilters) => {
     setFilters((prev) => ({ ...prev, ...newFilters }));
+    setPage(1);
   }, []);
 
   const handleClearFilters = useCallback(() => {
     const cleared = { status: "", search: "", dateRange: "all", priority: "" };
     setFilters(cleared);
+    setPage(1);
     setFilterHighlight(false);
-    applyFilters(complaints, cleared);
     success("🔄 Filters cleared!");
-  }, [applyFilters, complaints, success]);
+  }, [success]);
+
+  const handleSortChange = useCallback((updated) => {
+    setSortConfig(updated);
+    setPage(1);
+  }, []);
+
+  const refreshComplaints = useCallback((showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true);
+    setRefreshKey((current) => current + 1);
+  }, []);
 
   const openComplaintDetails = useCallback(
     async (complaintId, editMode = false) => {
@@ -250,23 +184,22 @@ const Complaints = () => {
     [error]
   );
 
+  const openedDetailsId = useRef(null);
   useEffect(() => {
     const urlParams = new URLSearchParams(location.search);
     const complaintId = urlParams.get("id");
 
-    if (complaintId && complaints.length > 0 && openComplaintDetails) {
-      const exists = complaints.find(
-        (c) => c._id === complaintId || c.id === complaintId
-      );
-
-      if (exists) {
-        openComplaintDetails(complaintId, false);
-        window.history.replaceState({}, "", "/complaints");
-      } else {
-        error("⚠️ Complaint not found or access denied");
-      }
-    }
-  }, [complaints, location.search, openComplaintDetails, error]);
+    if (!complaintId || openedDetailsId.current === complaintId) return;
+    openedDetailsId.current = complaintId;
+    openComplaintDetails(complaintId, false);
+    urlParams.delete("id");
+    const query = urlParams.toString();
+    window.history.replaceState(
+      {},
+      "",
+      `${location.pathname}${query ? `?${query}` : ""}`
+    );
+  }, [location.pathname, location.search, openComplaintDetails]);
 
   const handleRowClick = useCallback(
     (complaintId) => {
@@ -314,20 +247,19 @@ const Complaints = () => {
           setSelectedComplaint(null);
           setIsEditMode(false);
 
-          const refreshed = await getAllComplaints();
-          if (Array.isArray(refreshed)) {
-            setComplaints(refreshed);
-            applyFilters(refreshed, filters);
-          }
+          setRefreshKey((current) => current + 1);
+          return true;
         } else {
           error("❌ Failed to update complaint");
+          return false;
         }
       } catch (err) {
         console.error("Error updating complaint:", err);
         error("⚠️ Error while updating complaint status.");
+        return false;
       }
     },
-    [selectedComplaint, filters, applyFilters, success, error]
+    [selectedComplaint, success, error]
   );
 
   const handleComplaintUpdate = useCallback(async () => {
@@ -336,18 +268,13 @@ const Complaints = () => {
       setSelectedComplaint(null);
       setIsEditMode(false);
 
-      const refreshed = await getAllComplaints();
-      if (Array.isArray(refreshed)) {
-        setComplaints(refreshed);
-        applyFilters(refreshed, filters);
-      }
-
+      setRefreshKey((current) => current + 1);
       success("✅ Complaint updated successfully!");
     } catch (err) {
       console.error("Error refreshing complaints:", err);
       error("⚠️ Failed to refresh complaints list.");
     }
-  }, [filters, applyFilters, success, error]);
+  }, [success, error]);
 
   const handleCloseModal = useCallback(() => {
     setIsModalOpen(false);
@@ -355,49 +282,59 @@ const Complaints = () => {
     setIsEditMode(false);
   }, []);
 
-  const handleExportExcel = useCallback(() => {
+  const handleExportExcel = useCallback(async () => {
     try {
-      if (!filteredComplaints.length) {
+      if (!listMeta.total) {
         error("⚠️ No complaints to export");
         return;
       }
 
+      const exportComplaints = await getAllComplaintsForExport({
+        ...filters,
+        sortBy: sortConfig.key,
+        direction: sortConfig.direction,
+      });
       const filename = `complaints_${new Date()
         .toISOString()
         .split("T")[0]}.xlsx`;
 
-      exportToExcel(filteredComplaints, filename);
+      await exportToExcel(exportComplaints, filename);
 
       logActivity(ACTIVITY_TYPES.COMPLAINT_EXPORT, {
         action: "Exported complaints to Excel",
         filename,
-        complaintCount: filteredComplaints.length,
+        complaintCount: exportComplaints.length,
         filters,
       });
 
       success(
-        `✅ Exported ${filteredComplaints.length} complaint${
-          filteredComplaints.length !== 1 ? "s" : ""
+        `✅ Exported ${exportComplaints.length} complaint${
+          exportComplaints.length !== 1 ? "s" : ""
         } to Excel!`
       );
     } catch (err) {
       console.error("Export error:", err);
       error("❌ Failed to export complaints");
     }
-  }, [filteredComplaints, filters, success, error]);
+  }, [filters, sortConfig, listMeta.total, success, error]);
 
-  const handlePrint = useCallback(() => {
+  const handlePrint = useCallback(async () => {
     try {
-      if (!filteredComplaints.length) {
+      if (!listMeta.total) {
         error("⚠️ No complaints to print");
         return;
       }
 
-      exportToPrint(filteredComplaints);
+      const exportComplaints = await getAllComplaintsForExport({
+        ...filters,
+        sortBy: sortConfig.key,
+        direction: sortConfig.direction,
+      });
+      exportToPrint(exportComplaints);
 
       logActivity(ACTIVITY_TYPES.COMPLAINT_EXPORT, {
         action: "Printed complaints",
-        complaintCount: filteredComplaints.length,
+        complaintCount: exportComplaints.length,
         filters,
       });
 
@@ -406,7 +343,7 @@ const Complaints = () => {
       console.error("Print error:", err);
       error("❌ Failed to print complaints");
     }
-  }, [filteredComplaints, filters, success, error]);
+  }, [filters, sortConfig, listMeta.total, success, error]);
 
   const getEmptyStateType = () => {
     if (filters.search) return "search";
@@ -457,7 +394,7 @@ const Complaints = () => {
                     Manage Complaints
                   </h1>
                   <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                    {complaints.length} total complaints in the system
+                    {listMeta.total} total complaints in the system
                   </p>
                 </div>
               </div>
@@ -471,7 +408,7 @@ const Complaints = () => {
                 <button
                   type="button"
                   onClick={() => refreshComplaints(true)}
-                  disabled={isRefreshing}
+                  disabled={isRefreshing || isFetching}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-[11px] sm:text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <RiRefreshLine
@@ -518,8 +455,8 @@ const Complaints = () => {
                       : "❌"}
                   </span>
                   <p className="font-semibold text-sm text-gray-900 dark:text-white">
-                    Showing {filteredComplaints.length} {filters.status} complaint
-                    {filteredComplaints.length !== 1 ? "s" : ""}
+                    Showing {listMeta.total} {filters.status} complaint
+                    {listMeta.total !== 1 ? "s" : ""}
                   </p>
                 </div>
                 <button
@@ -542,7 +479,7 @@ const Complaints = () => {
                     {filteredComplaints.length}
                   </span>
                   <span className="text-sm text-gray-500 dark:text-gray-400">
-                    {filteredComplaints.length === 1 ? "Complaint" : "Complaints"}
+                    on this page · {listMeta.total} total
                   </span>
                   {(filters.status ||
                     filters.priority ||
@@ -590,22 +527,33 @@ const Complaints = () => {
                 complaints={filteredComplaints}
                 onRowClick={handleRowClick}
                 onActionClick={handleActionClick}
+                sortConfig={sortConfig}
+                onSortChange={handleSortChange}
               />
             )}
           </div>
+          <PaginationControls
+            page={listMeta.page}
+            limit={listMeta.limit}
+            total={listMeta.total}
+            onPageChange={setPage}
+            disabled={isFetching}
+          />
         </div>
       </div>
 
       {/* Modal */}
       {selectedComplaint && isModalOpen && (
-        <ComplaintDetails
-          complaint={selectedComplaint}
-          isOpen={isModalOpen}
-          onClose={handleCloseModal}
-          onStatusUpdate={handleStatusUpdate}
-          onComplaintUpdate={handleComplaintUpdate}
-          isEditMode={isEditMode}
-        />
+        <Suspense fallback={<Loading />}>
+          <ComplaintDetails
+            complaint={selectedComplaint}
+            isOpen={isModalOpen}
+            onClose={handleCloseModal}
+            onStatusUpdate={handleStatusUpdate}
+            onComplaintUpdate={handleComplaintUpdate}
+            isEditMode={isEditMode}
+          />
+        </Suspense>
       )}
     </div>
   );

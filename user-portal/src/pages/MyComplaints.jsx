@@ -1,5 +1,5 @@
 // src/pages/MyComplaints.jsx
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
   RiSearchLine,
@@ -15,11 +15,14 @@ import {
   RiRefreshLine,
 } from "react-icons/ri";
 import Sidebar from "../components/layout/Sidebar";
-import api from "../api";
+import api, { fetchComplaintPdf } from "../api";
+import { useToast } from "../hooks/useToast";
+import PaginationControls from "../components/common/PaginationControls";
 
 const MyComplaints = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { error: showError } = useToast();
 
   // initial status from Dashboard navigate state (if any)
   const initialStatus = location.state?.filterStatus
@@ -28,15 +31,35 @@ const MyComplaints = () => {
 
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [lastUpdated, setLastUpdated] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+  });
+  const [refreshKey, setRefreshKey] = useState(0);
+  const hasLoadedRef = useRef(false);
 
-  useEffect(() => {
-    fetchComplaints();
-  }, []);
+  const downloadPdf = async (complaint) => {
+    try {
+      const blob = await fetchComplaintPdf(complaint.pdfDocument);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `complaint-${complaint.complaintId || complaint._id}.pdf`;
+      link.click();
+      URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      showError(error.message || "PDF download failed");
+    }
+  };
 
   // optional: clear state in URL after applying filter once
   useEffect(() => {
@@ -45,45 +68,72 @@ const MyComplaints = () => {
     }
   }, [location.state, location.pathname, navigate]);
 
-  const fetchComplaints = useCallback(async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem("token");
-      const data = await api.getMyComplaints(token);
-      setComplaints(Array.isArray(data) ? data : []);
-      if (data && data.length) {
-        console.log("Sample Complaint:", data[0]);
-      }
-      setLastUpdated(new Date());
-    } catch (error) {
-      console.error("Failed to fetch complaints:", error);
-      setComplaints([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
-  const refreshComplaints = useCallback(
-    async (withSpinner = false) => {
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const fetchComplaints = async () => {
       try {
-        if (withSpinner) {
-          setRefreshing(true);
-        }
-        const token = localStorage.getItem("token");
-        const data = await api.getMyComplaints(token);
-        setComplaints(Array.isArray(data) ? data : []);
-        if (data && data.length) {
-          console.log("Sample Complaint:", data[0]);
-        }
+        if (!hasLoadedRef.current) setLoading(true);
+        setIsFetching(true);
+        const data = await api.getMyComplaints(
+          {
+            page,
+            limit: 20,
+            status: statusFilter,
+            category: categoryFilter,
+            search: debouncedSearch,
+          },
+          { signal: controller.signal }
+        );
+        if (!active) return;
+        setComplaints(data.items);
+        setPagination(data);
+        hasLoadedRef.current = true;
+        if (data.page !== page) setPage(data.page);
         setLastUpdated(new Date());
-      } catch (error) {
-        console.error("Failed to refresh complaints:", error);
+      } catch (requestError) {
+        if (requestError.name !== "AbortError") {
+          showError("Failed to fetch complaints. Please try again.");
+          setComplaints([]);
+          setPagination({ page: 1, limit: 20, total: 0 });
+        }
       } finally {
-        setRefreshing(false);
+        if (active) {
+          hasLoadedRef.current = true;
+          setLoading(false);
+          setIsFetching(false);
+          setRefreshing(false);
+        }
       }
-    },
-    []
-  );
+    };
+
+    fetchComplaints();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    categoryFilter,
+    debouncedSearch,
+    page,
+    refreshKey,
+    showError,
+    statusFilter,
+  ]);
+
+  const refreshComplaints = useCallback((withSpinner = false) => {
+    if (withSpinner) setRefreshing(true);
+    setRefreshKey((current) => current + 1);
+  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -154,28 +204,7 @@ const MyComplaints = () => {
     }
   };
 
-  const filteredComplaints = complaints.filter((complaint) => {
-    const matchesSearch =
-      complaint.subject
-        ?.toLowerCase()
-        .includes(searchTerm.toLowerCase()) ||
-      complaint.description
-        ?.toLowerCase()
-        .includes(searchTerm.toLowerCase()) ||
-      complaint.complaintId
-        ?.toLowerCase()
-        .includes(searchTerm.toLowerCase());
-
-    const matchesStatus =
-      statusFilter === "all" ||
-      complaint.status?.toLowerCase() === statusFilter.toLowerCase();
-
-    const matchesCategory =
-      categoryFilter === "all" ||
-      complaint.category === categoryFilter;
-
-    return matchesSearch && matchesStatus && matchesCategory;
-  });
+  const filteredComplaints = complaints;
 
   const ComplaintCard = ({ complaint }) => (
     <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 hover:shadow-lg transition-all border border-gray-200 dark:border-gray-700 animate-fadeIn">
@@ -196,9 +225,6 @@ const MyComplaints = () => {
           <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 mb-2">
             {complaint.subject}
           </h3>
-          <p className="text-sm text-gray-600 dark:text-gray-400 line-clamp-2">
-            {complaint.description}
-          </p>
         </div>
         <div className="ml-4">{getStatusIcon(complaint.status)}</div>
       </div>
@@ -257,15 +283,14 @@ const MyComplaints = () => {
 
       {/* PDF Download */}
       {complaint.pdfDocument && (
-        <a
-          href={complaint.pdfDocument}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => downloadPdf(complaint)}
           className="flex items-center gap-1 text-indigo-600 hover:underline text-xs mb-2"
         >
           <RiDownloadLine className="w-4 h-4" />
           <span>Download PDF</span>
-        </a>
+        </button>
       )}
 
       <div className="flex gap-3">
@@ -316,7 +341,7 @@ const MyComplaints = () => {
               <button
                 type="button"
                 onClick={() => refreshComplaints(true)}
-                disabled={refreshing}
+                disabled={refreshing || isFetching}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <RiRefreshLine
@@ -350,7 +375,10 @@ const MyComplaints = () => {
               <RiFilterLine className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full pl-10 pr-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent appearance-none dark:bg-gray-700 dark:text-gray-200 transition-all cursor-pointer"
               >
                 <option value="all">All Status</option>
@@ -366,7 +394,10 @@ const MyComplaints = () => {
               <RiFilterLine className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
               <select
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full pl-10 pr-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent appearance-none dark:bg-gray-700 dark:text-gray-200 transition-all cursor-pointer"
               >
                 <option value="all">All Categories</option>
@@ -423,9 +454,9 @@ const MyComplaints = () => {
                 <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                   {filteredComplaints.length}
                 </span>{" "}
-                of{" "}
+                on this page of{" "}
                 <span className="font-semibold">
-                  {complaints.length}
+                  {pagination.total}
                 </span>{" "}
                 complaints
               </p>
@@ -437,6 +468,7 @@ const MyComplaints = () => {
                     setSearchTerm("");
                     setStatusFilter("all");
                     setCategoryFilter("all");
+                    setPage(1);
                   }}
                   className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
                 >
@@ -450,6 +482,15 @@ const MyComplaints = () => {
               ))}
             </div>
           </div>
+        )}
+        {!loading && (
+          <PaginationControls
+            page={pagination.page}
+            limit={pagination.limit}
+            total={pagination.total}
+            onPageChange={setPage}
+            disabled={isFetching}
+          />
         )}
       </div>
     </div>

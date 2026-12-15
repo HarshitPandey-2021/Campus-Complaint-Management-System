@@ -1,11 +1,17 @@
 // src/pages/SubmitComplaint.jsx
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import { CATEGORIES, PRIORITIES } from '../utils/constants';
 import api from '../api';
+import {
+  compressImageFile,
+  getImageCountError,
+  getImageValidationError,
+  getPdfValidationError,
+} from '../utils/imageCompression';
 import {
   RiSendPlaneFill,
   RiArrowLeftLine,
@@ -39,6 +45,18 @@ const SubmitComplaint = () => {
   const [pdf, setPdf] = useState(null);
   const [errors, setErrors] = useState({});
   const [dragActive, setDragActive] = useState(false);
+  const [compressingImages, setCompressingImages] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const imageUrls = useRef(new Set());
+  const imageProcessing = useRef(false);
+
+  useEffect(
+    () => () => {
+      imageUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      imageUrls.current.clear();
+    },
+    []
+  );
 
   // Category icons mapping
   const categoryIcons = {
@@ -166,41 +184,48 @@ const SubmitComplaint = () => {
     e.stopPropagation();
     setDragActive(false);
     const files = Array.from(e.dataTransfer.files);
-    handleImageFiles(files);
+    void handleImageFiles(files);
   };
 
-  // Handle image files
-  const handleImageFiles = (files) => {
-    if (images.length + files.length > 3) {
-      showError('Maximum 3 images allowed');
+  const handleImageFiles = async (files) => {
+    if (imageProcessing.current) return;
+    const countError = getImageCountError(images.length, files.length);
+    if (countError) {
+      showError(countError);
       return;
     }
 
-    const validFiles = files.filter((file) => {
-      if (!['image/jpeg', 'image/jpg', 'image/png'].includes(file.type)) {
-        showError(`${file.name} is not a valid image (only JPG/PNG allowed)`);
-        return false;
+    imageProcessing.current = true;
+    setCompressingImages(true);
+    const newImages = [];
+    try {
+      for (const file of files) {
+        const validationError = getImageValidationError(file);
+        if (validationError) {
+          showError(`${file.name}: ${validationError}`);
+          continue;
+        }
+        try {
+          const compressedFile = await compressImageFile(file);
+          const preview = URL.createObjectURL(compressedFile);
+          imageUrls.current.add(preview);
+          newImages.push({ file: compressedFile, preview, name: file.name });
+        } catch (compressionError) {
+          showError(`${file.name}: ${compressionError.message}`);
+        }
       }
-      if (file.size > 2 * 1024 * 1024) {
-        showError(`${file.name} exceeds 2MB limit`);
-        return false;
-      }
-      return true;
-    });
-
-    const newImages = validFiles.map((file) => ({
-      file,
-      preview: URL.createObjectURL(file),
-      name: file.name,
-    }));
-
-    setImages((prev) => [...prev, ...newImages]);
+      setImages((previous) => [...previous, ...newImages]);
+    } finally {
+      imageProcessing.current = false;
+      setCompressingImages(false);
+    }
   };
 
   // Remove image
   const removeImage = (index) => {
     setImages((prev) => {
       const newImages = [...prev];
+      imageUrls.current.delete(newImages[index].preview);
       URL.revokeObjectURL(newImages[index].preview);
       newImages.splice(index, 1);
       return newImages;
@@ -210,14 +235,12 @@ const SubmitComplaint = () => {
   // Handle PDF upload
   const handlePdfChange = (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
 
-    if (file.type !== 'application/pdf') {
-      showError('Only PDF files are allowed');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      showError('PDF file must not exceed 5MB');
+    const validationError = getPdfValidationError(file);
+    if (validationError) {
+      showError(validationError);
       return;
     }
     setPdf(file);
@@ -238,10 +261,9 @@ const SubmitComplaint = () => {
     }
 
     setLoading(true);
+    setUploadProgress(0);
 
     try {
-      const token = localStorage.getItem('token');
-
       const submitData = new FormData();
       submitData.append('subject', formData.subject);
       submitData.append('category', formData.category);
@@ -258,12 +280,11 @@ const SubmitComplaint = () => {
         submitData.append('pdfDocument', pdf);
       }
 
-      const response = await api.submitComplaint(submitData, token);
+      const response = await api.submitComplaint(submitData, setUploadProgress);
       success(`Complaint ${response.id || response.complaint?.complaintId || ''} submitted successfully!`);
-      setTimeout(() => navigate('/user/dashboard'), 1000);
+      navigate('/user/dashboard');
     } catch (err) {
-      console.error('Submit error:', err);
-      showError(err.response?.data?.message || 'Failed to submit complaint. Please try again.');
+      showError(err.message || 'Failed to submit complaint. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -521,8 +542,13 @@ const SubmitComplaint = () => {
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
                   <RiImageAddLine className="inline h-4 w-4 mr-1" />
-                  Upload Images (Max 3, 2MB each)
+                  Upload Images (Max 3, compressed to about 300 KB each)
                 </label>
+                {compressingImages && (
+                  <p className="mb-3 text-sm text-indigo-600 dark:text-indigo-400" role="status">
+                    Compressing selected images...
+                  </p>
+                )}
                 {images.length < 3 && (
                   <div
                     onDragEnter={handleDrag}
@@ -537,9 +563,13 @@ const SubmitComplaint = () => {
                   >
                     <input
                       type="file"
-                      accept="image/jpeg,image/jpg,image/png"
+                      accept="image/jpeg,image/png,image/webp"
                       multiple
-                      onChange={(e) => handleImageFiles(Array.from(e.target.files))}
+                      disabled={compressingImages}
+                      onChange={(e) => {
+                        void handleImageFiles(Array.from(e.target.files));
+                        e.target.value = '';
+                      }}
                       className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     />
                     <div className="text-center">
@@ -574,6 +604,7 @@ const SubmitComplaint = () => {
                         <button
                           type="button"
                           onClick={() => removeImage(index)}
+                          aria-label={`Remove image ${index + 1}`}
                           className="absolute top-2 right-2 p-1.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
                         >
                           <RiCloseLine className="h-4 w-4" />
@@ -588,7 +619,7 @@ const SubmitComplaint = () => {
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
                   <RiFilePdfLine className="inline h-4 w-4 mr-1" />
-                  Supporting Document (PDF only, Max 5MB)
+                  Supporting Document (PDF only, Max 2 MB)
                 </label>
                 {!pdf ? (
                   <label className="block border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl p-6 hover:border-indigo-400 transition-colors cursor-pointer group">
@@ -656,6 +687,27 @@ const SubmitComplaint = () => {
           </div>
 
           {/* Submit Buttons */}
+          {loading && (
+            <div className="space-y-2" role="status">
+              <div className="flex justify-between text-xs text-gray-600 dark:text-gray-400">
+                <span>Uploading complaint</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Complaint upload progress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={uploadProgress}
+                className="h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+              >
+                <div
+                  className="h-full bg-indigo-600 transition-all"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
             <button
               type="button"
@@ -667,7 +719,7 @@ const SubmitComplaint = () => {
             </button>
             <button
               type="submit"
-              disabled={loading || !canSubmit}
+              disabled={loading || compressingImages || !canSubmit}
               className="w-full sm:flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-semibold rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl active:scale-[0.98]"
             >
               {loading ? (

@@ -1,6 +1,7 @@
 // src/components/ComplaintTable.jsx
 
 import React, { useState, useRef, useEffect } from 'react';
+import PrivateImage from '../PrivateImage';
 import Badge from '../Badge';
 import ImageGallery from '../ImageGallery';
 import EmptyState from '../EmptyState';
@@ -306,7 +307,7 @@ const ComplaintTable = ({ complaints, onRowClick, onActionClick }) => {
                     <td className="px-3 py-3">
                       <div className="w-12 h-12 rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700">
                         {complaint.images?.length > 0 ? (
-                          <img src={complaint.images[0]} alt={`Complaint ${id}`} className="w-full h-full object-cover" />
+                          <PrivateImage src={complaint.images[0]} alt={`Complaint ${id}`} className="w-full h-full object-cover" />
                         ) : (
                           <div className="flex items-center justify-center h-full">
                             <RiPriceTag3Line className="w-5 h-5 text-gray-400" />
@@ -362,7 +363,7 @@ const ComplaintTable = ({ complaints, onRowClick, onActionClick }) => {
 
               {complaint.images?.length > 0 && (
                 <div className="p-4 pb-0">
-                  <img src={complaint.images[0]} alt={`Complaint ${id}`} className="w-full h-48 object-cover rounded-lg" />
+                  <PrivateImage src={complaint.images[0]} alt={`Complaint ${id}`} className="w-full h-48 object-cover rounded-lg" />
                 </div>
               )}
 
