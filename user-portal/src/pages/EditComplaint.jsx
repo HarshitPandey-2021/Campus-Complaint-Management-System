@@ -1,11 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import Loading from '../components/common/Loading';
 import { CATEGORIES, PRIORITIES } from '../utils/constants';
-import { getComplaintById, updateComplaint } from '../api';
+import { getComplaintById, updateComplaint, fetchComplaintPdf } from '../api';
+import PrivateImage from '../components/user/PrivateImage';
+import {
+  compressImageFile,
+  getImageCountError,
+  getImageValidationError,
+  getPdfValidationError,
+} from '../utils/imageCompression';
 import {
   RiSaveLine, RiArrowLeftLine, RiErrorWarningLine, RiCheckLine,
   RiUploadCloudLine, RiCloseLine, RiMapPinLine, RiFileTextLine,
@@ -35,8 +42,13 @@ const EditComplaint = () => {
   const [existingPdf, setExistingPdf] = useState(null);
   const [newImages, setNewImages] = useState([]);
   const [imagePreviews, setImagePreviews] = useState([]);
+  const [existingImagesChanged, setExistingImagesChanged] = useState(false);
   const [newPdf, setNewPdf] = useState(null);
   const [pdfPreview, setPdfPreview] = useState(null);
+  const [compressingImages, setCompressingImages] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const previewUrls = useRef(new Set());
+  const imageProcessing = useRef(false);
 
   const categoryIcons = {
     Fan: '🌀', Light: '💡', Projector: '📽️', Furniture: '🪑',
@@ -48,12 +60,19 @@ const EditComplaint = () => {
     High: 'bg-red-100 text-red-700 border-red-300 dark:bg-red-900/30 dark:text-red-400 dark:border-red-700'
   };
 
+  useEffect(
+    () => () => {
+      previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrls.current.clear();
+    },
+    []
+  );
+
   useEffect(() => {
     const fetchComplaint = async () => {
       setLoading(true);
       try {
-        const token = localStorage.getItem('token');
-        const data = await getComplaintById(id, token);
+        const data = await getComplaintById(id);
         if (!data) {
           showError('Complaint not found');
           navigate('/user/complaints');
@@ -102,26 +121,61 @@ const EditComplaint = () => {
   };
 
   // ---- Image handling ----
-  const handleImageChange = (e) => {
+  const handleImageChange = async (e) => {
     const files = Array.from(e.target.files);
-    const validFiles = files.filter(file => {
-      if (file.size > 5 * 1024 * 1024) {
-        showError(`${file.name} is too large. Max 5MB per image.`);
-        return false;
+    e.target.value = '';
+    if (imageProcessing.current) return;
+    const countError = getImageCountError(
+      existingImages.length + newImages.length,
+      files.length
+    );
+    if (countError) {
+      showError(countError);
+      return;
+    }
+
+    imageProcessing.current = true;
+    setCompressingImages(true);
+    const compressedImages = [];
+    try {
+      for (const file of files) {
+        const validationError = getImageValidationError(file);
+        if (validationError) {
+          showError(`${file.name}: ${validationError}`);
+          continue;
+        }
+        try {
+          const compressed = await compressImageFile(file);
+          const preview = URL.createObjectURL(compressed);
+          previewUrls.current.add(preview);
+          compressedImages.push({ file: compressed, preview });
+        } catch (compressionError) {
+          showError(`${file.name}: ${compressionError.message}`);
+        }
       }
-      return true;
-    });
-    if (validFiles.length > 0) {
-      setNewImages(prev => [...prev, ...validFiles]);
-      validFiles.forEach(file => {
-        const reader = new FileReader();
-        reader.onloadend = () => setImagePreviews(prev => [...prev, reader.result]);
-        reader.readAsDataURL(file);
-      });
+      setNewImages((previous) => [
+        ...previous,
+        ...compressedImages.map((item) => item.file),
+      ]);
+      setImagePreviews((previous) => [
+        ...previous,
+        ...compressedImages.map((item) => item.preview),
+      ]);
+    } finally {
+      imageProcessing.current = false;
+      setCompressingImages(false);
     }
   };
-  const handleRemoveExistingImage = (index) => setExistingImages(prev => prev.filter((_, i) => i !== index));
+  const handleRemoveExistingImage = (index) => {
+    setExistingImagesChanged(true);
+    setExistingImages((prev) => prev.filter((_, i) => i !== index));
+  };
   const handleRemoveNewImage = (index) => {
+    const preview = imagePreviews[index];
+    if (preview) {
+      previewUrls.current.delete(preview);
+      URL.revokeObjectURL(preview);
+    }
     setNewImages(prev => prev.filter((_, i) => i !== index));
     setImagePreviews(prev => prev.filter((_, i) => i !== index));
   };
@@ -129,9 +183,11 @@ const EditComplaint = () => {
   // ---- PDF handling ----
   const handlePdfChange = (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (file) {
-      if (file.size > 10 * 1024 * 1024) {
-        showError('PDF file is too large. Max 10MB.');
+      const validationError = getPdfValidationError(file);
+      if (validationError) {
+        showError(validationError);
         return;
       }
       setNewPdf(file);
@@ -140,6 +196,19 @@ const EditComplaint = () => {
   };
   const handleRemoveExistingPdf = () => setExistingPdf(null);
   const handleRemoveNewPdf = () => { setNewPdf(null); setPdfPreview(null); };
+  const viewExistingPdf = async () => {
+    const pdfWindow = window.open('about:blank', '_blank');
+    try {
+      const blob = await fetchComplaintPdf(existingPdf);
+      const objectUrl = URL.createObjectURL(blob);
+      if (pdfWindow) pdfWindow.location.href = objectUrl;
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } catch (error) {
+      pdfWindow?.close();
+      console.error('PDF preview failed:', error);
+      showError('Unable to open this PDF');
+    }
+  };
 
   const validate = () => {
     const newErrors = {};
@@ -158,8 +227,8 @@ const EditComplaint = () => {
       return;
     }
     setSaving(true);
+    setUploadProgress(0);
     try {
-      const token = localStorage.getItem('token');
       const submitData = new FormData();
       submitData.append('subject', formData.subject);
       submitData.append('category', formData.category);
@@ -167,21 +236,25 @@ const EditComplaint = () => {
       submitData.append('priority', formData.priority);
       submitData.append('description', formData.description);
       submitData.append('isAnonymous', formData.isAnonymous);
-      existingImages.forEach(url => submitData.append('existingImages[]', url));
+      if (existingImagesChanged) {
+        submitData.append('existingImages', JSON.stringify(existingImages));
+      }
       if (existingPdf) submitData.append('existingPdf', existingPdf);
       newImages.forEach(file => submitData.append('images', file));
       if (newPdf) submitData.append('pdfDocument', newPdf);
+      if (complaint?.pdfDocument && !existingPdf && !newPdf) {
+        submitData.append('removePdf', 'true');
+      }
 
-      const result = await updateComplaint(id, submitData, token);
+      const result = await updateComplaint(id, submitData, setUploadProgress);
       if (result) {
         success('Complaint updated successfully! 🎉');
-        setTimeout(() => { navigate(`/user/complaints/${id}`); }, 500);
+        navigate(`/user/complaints/${id}`);
       } else {
         showError('Failed to update complaint');
       }
     } catch (err) {
-      console.error('Update error:', err);
-      showError(err.response?.data?.message || 'Failed to update complaint. Please try again.');
+      showError(err.message || 'Failed to update complaint. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -377,7 +450,7 @@ const EditComplaint = () => {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {existingImages.map((url, index) => (
                   <div key={index} className="relative group">
-                    <img
+                    <PrivateImage
                       src={url}
                       alt={`Existing ${index + 1}`}
                       className="w-full h-32 object-cover rounded-lg border border-gray-200 dark:border-gray-600"
@@ -399,14 +472,20 @@ const EditComplaint = () => {
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
             <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">
               <RiUploadCloudLine className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
-              Add New Images (Optional)
+              Add New Images (Optional, {existingImages.length + newImages.length}/3)
             </label>
+            {compressingImages && (
+              <p className="mb-3 text-sm text-indigo-600 dark:text-indigo-400" role="status">
+                Compressing selected images...
+              </p>
+            )}
             <div className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-6 text-center hover:border-indigo-500 dark:hover:border-indigo-400 transition-colors cursor-pointer">
               <input
                 type="file"
                 multiple
-                accept="image/*"
-                onChange={handleImageChange}
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => void handleImageChange(event)}
+                disabled={compressingImages || existingImages.length + newImages.length >= 3}
                 className="hidden"
                 id="new-images"
               />
@@ -416,7 +495,7 @@ const EditComplaint = () => {
                   Click to upload new images
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-                  PNG, JPG up to 5MB each
+                  JPG, PNG, or WebP; compressed to about 300 KB each
                 </p>
               </label>
             </div>
@@ -457,18 +536,13 @@ const EditComplaint = () => {
         <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
           Current document.pdf
         </p>
-        {/* ✅ FIXED: Use Google Docs Viewer for raw URLs */}
-        <a
-          href={existingPdf.includes('/raw/upload/') 
-            ? `https://docs.google.com/viewer?url=${encodeURIComponent(existingPdf)}&embedded=true`
-            : existingPdf
-          }
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={viewExistingPdf}
           className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
         >
           View current PDF
-        </a>
+        </button>
       </div>
       <button
         type="button"
@@ -502,7 +576,7 @@ const EditComplaint = () => {
                   Click to upload {existingPdf ? 'new' : 'a'} PDF
                 </p>
                 <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-                  PDF up to 10MB
+                  PDF up to 2 MB
                 </p>
               </label>
             </div>
@@ -531,10 +605,28 @@ const EditComplaint = () => {
           </div>
 
           {/* Form Actions */}
+          {saving && (
+            <div className="space-y-2" role="status">
+              <div className="flex justify-between text-xs text-gray-600 dark:text-gray-400">
+                <span>Uploading complaint</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Complaint upload progress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={uploadProgress}
+                className="h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+              >
+                <div className="h-full bg-indigo-600 transition-all" style={{ width: `${uploadProgress}%` }} />
+              </div>
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row gap-4 pt-4">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || compressingImages}
               className="flex-1 bg-indigo-600 text-white py-3 px-6 rounded-lg hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center gap-2 font-semibold"
             >
               {saving ? (
