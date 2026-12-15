@@ -8,7 +8,7 @@ const uploadToCloudinary = (buffer, options) =>
       { ...options, use_filename: true, unique_filename: true },
       (error, result) => {
         if (error) {
-          console.error("Upload error:", error.message);
+        console.error("Upload error:", error.name, error.http_code || "");
           reject(error);
         } else {
           resolve(result);

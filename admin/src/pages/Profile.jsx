@@ -1,7 +1,6 @@
 // src/pages/Profile.jsx - FIXED: Correct date, contained buttons
 
 import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
 import { useToast } from "../hooks/useToast";
 import {
   RiUserFill,
@@ -18,7 +17,6 @@ import {
 } from "react-icons/ri";
 import PasswordInput from "../components/PasswordInput";
 import {
-  getAdminToken,
   logoutAdmin,
   saveAdminSession,
 } from "../utils/tokenUtils";
@@ -32,7 +30,6 @@ const isStrongPassword = (pwd) =>
   /^(?=.*[A-Z])(?=.*[a-z])(?=.*[^A-Za-z0-9]).{8,}$/.test(pwd || "");
 
 const Profile = () => {
-  const navigate = useNavigate();
   const { success, error } = useToast();
 
   const [profileData, setProfileData] = useState({
@@ -79,14 +76,7 @@ const Profile = () => {
     const initProfile = async () => {
       setLoading(true);
       try {
-        const token = getAdminToken();
-        if (!token) {
-          error("Session expired. Please login again.");
-          navigate("/unauthorized");
-          return;
-        }
-
-        const backendProfile = await getProfile(token);
+        const backendProfile = await getProfile();
 
         const userId =
           backendProfile._id?.toString?.() ||
@@ -107,7 +97,7 @@ const Profile = () => {
         setProfileData(uiProfile);
         setEditedData({ name: uiProfile.name, email: uiProfile.email });
 
-        saveAdminSession(token, null, {
+        saveAdminSession({
           name: uiProfile.name,
           email: uiProfile.email,
           role: uiProfile.role,
@@ -124,27 +114,20 @@ const Profile = () => {
     };
 
     initProfile();
-  }, [navigate, error]);
+  }, [error]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     logActivity(ACTIVITY_TYPES.LOGOUT, { page: "Profile" });
-    logoutAdmin();
-    success("Logged out successfully!");
-    setTimeout(() => {
-      window.location.href =
-        import.meta.env.VITE_ADMIN_APP_URL || "http://localhost:5174";
-    }, 1000);
+    try {
+      await logoutAdmin();
+    } catch {
+      error("Unable to complete logout. Please try again.");
+    }
   };
 
   const handleSaveProfile = async () => {
     try {
-      const token = getAdminToken();
-      if (!token) {
-        error("Session expired.");
-        return;
-      }
-
-      await updateProfile({ name: editedData.name }, token);
+      await updateProfile({ name: editedData.name });
 
       const updated = {
         ...profileData,
@@ -155,7 +138,7 @@ const Profile = () => {
       setProfileData(updated);
       setIsEditing(false);
 
-      saveAdminSession(token, null, {
+      saveAdminSession({
         name: updated.name,
         email: updated.email,
         role: updated.role,
@@ -202,19 +185,6 @@ const Profile = () => {
       setPasswords({ current: "", new: "", confirm: "" });
     } catch (err) {
       error(err.message || "Failed to change password");
-    }
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return "N/A";
-    try {
-      return new Date(dateString).toLocaleDateString("en-IN", {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      });
-    } catch {
-      return "N/A";
     }
   };
 

@@ -1,286 +1,225 @@
-// api.js
-
 import {
-  getAdminToken,
-  getAdminRefreshToken,
-  logoutAdmin,
-} from "./utils/tokenUtils.js";
+  API_BASE,
+  apiFetch,
+  logoutSession,
+} from "./utils/apiClient.js";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
+export { API_BASE, apiFetch };
 
-function isTokenExpired(token) {
-  if (!token) return true;
-  try {
-    const parts = token.split(".");
-    const payload = JSON.parse(atob(parts[1]));
-    if (!payload.exp) return false;
-    const expiryTime = payload.exp * 1000;
-    const now = Date.now();
-    const buffer = 5 * 60 * 1000;
-    return expiryTime - now < buffer;
-  } catch {
-    return true;
-  }
-}
-
-async function refreshAccessToken() {
-  try {
-    const refreshToken = getAdminRefreshToken();
-    if (!refreshToken) return null;
-
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    });
-
-    if (!res.ok) throw new Error("Refresh failed");
-
-    const data = await res.json();
-    if (data.token) {
-      localStorage.setItem("adminToken", data.token);
-      return data.token;
-    }
-
-    return null;
-  } catch {
-    logoutAdmin();
-    window.location.href = "https://ccms-home.vercel.app/login";
-    return null;
-  }
-}
-
-async function getAuthHeaders() {
-  let token = getAdminToken();
-  if (isTokenExpired(token)) {
-    token = await refreshAccessToken();
-    if (!token) {
-      return { "Content-Type": "application/json" };
-    }
-  }
-
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-  };
-}
-
-async function apiCall(url, options = {}) {
-  const headers = await getAuthHeaders();
-
-  let res = await fetch(url, {
-    ...options,
-    headers: { ...headers, ...(options.headers || {}) },
-  });
-
-  if (res.status === 401) {
-    const newToken = await refreshAccessToken();
-    if (!newToken) {
-      return res;
-    }
-
-    const retryHeaders = await getAuthHeaders();
-    res = await fetch(url, {
-      ...options,
-      headers: { ...retryHeaders, ...(options.headers || {}) },
-    });
-  }
-
-  return res;
-}
-
-async function handleResponse(res) {
+async function handleResponse(response) {
   let data = null;
-
   try {
-    data = await res.json();
+    data = await response.json();
   } catch {
     data = null;
   }
-
-  if (!res.ok) {
-    const message =
-      data?.message || `Request failed with status ${res.status}`;
-    throw new Error(message);
+  if (!response.ok) {
+    throw new Error(data?.message || `Request failed with status ${response.status}`);
   }
-
   return data;
 }
 
-// Complaints
-export async function getAllComplaints() {
-  try {
-    let res = await apiCall(`${API_BASE}/complaints/admin/all`);
-    if (res.status === 404) {
-      res = await apiCall(`${API_BASE}/complaints`);
+async function apiCall(url, options = {}) {
+  return apiFetch(url, options);
+}
+
+function buildComplaintListUrl(path, options) {
+  const query = new URLSearchParams();
+  for (const key of [
+    "page",
+    "limit",
+    "status",
+    "priority",
+    "category",
+    "search",
+    "dateRange",
+    "sortBy",
+    "direction",
+  ]) {
+    if (options[key] !== undefined && options[key] !== "") {
+      query.set(key, String(options[key]));
     }
-
-    const data = await handleResponse(res);
-
-    if (Array.isArray(data)) {
-      return data.map((c) => ({
-        ...c,
-        title: c.title || c.subject || "Untitled",
-        createdAt: c.createdAt || c.submittedAt,
-      }));
-    }
-
-    return data;
-  } catch {
-    return [];
   }
+  return `${API_BASE}${path}?${query.toString()}`;
+}
+
+export async function getAllComplaints(options = {}) {
+  const path = "/complaints/admin/all";
+  const requestOptions = options.signal ? { signal: options.signal } : {};
+  let response = await apiCall(
+    buildComplaintListUrl(path, options),
+    requestOptions
+  );
+  if (response.status === 404) {
+    response = await apiCall(
+      buildComplaintListUrl("/complaints", options),
+      requestOptions
+    );
+  }
+  const data = await handleResponse(response);
+  if (!data || !Array.isArray(data.items)) {
+    throw new Error("Invalid complaints list response");
+  }
+  return {
+    ...data,
+    items: data.items.map((complaint) => ({
+      ...complaint,
+      title: complaint.title || complaint.subject || "Untitled",
+      createdAt: complaint.createdAt || complaint.submittedAt,
+    })),
+  };
+}
+
+export async function getAllComplaintsForExport(options = {}) {
+  const limit = 50;
+  const firstPage = await getAllComplaints({ ...options, page: 1, limit });
+  const items = [...firstPage.items];
+  const pageCount = Math.ceil(firstPage.total / limit);
+
+  for (let page = 2; page <= pageCount; page += 1) {
+    const result = await getAllComplaints({ ...options, page, limit });
+    items.push(...result.items);
+  }
+  return items;
 }
 
 export async function getUnreadComplaints() {
-  try {
-    const res = await apiCall(`${API_BASE}/complaints/admin/unread`);
-    return handleResponse(res);
-  } catch {
-    return [];
-  }
+  const response = await apiCall(`${API_BASE}/complaints/admin/unread`);
+  return handleResponse(response);
+}
+
+export async function getAdminNotifications() {
+  const response = await apiCall(`${API_BASE}/complaints/admin/notifications`);
+  return handleResponse(response);
+}
+
+export async function getUnreadNotificationCount() {
+  const response = await apiCall(
+    `${API_BASE}/complaints/admin/notifications/count`
+  );
+  return handleResponse(response);
+}
+
+export async function markAllNotificationsRead() {
+  const response = await apiCall(
+    `${API_BASE}/complaints/admin/notifications/read-all`,
+    { method: "PATCH" }
+  );
+  return handleResponse(response);
 }
 
 export async function getStats() {
-  const res = await apiCall(`${API_BASE}/complaints/admin/analytics`);
-  return handleResponse(res);
+  const response = await apiCall(`${API_BASE}/complaints/admin/analytics`);
+  return handleResponse(response);
 }
 
-// ✅ YOUR ORIGINAL WORKING CODE - KEPT AS IS
 export async function getComplaintById(id) {
-  const routesToTry = [
+  const routes = [
     `${API_BASE}/complaints/admin/${id}`,
     `${API_BASE}/complaints/${id}`,
     `${API_BASE}/admin/complaints/${id}`,
     `${API_BASE}/complaints/details/${id}`,
   ];
-
-  for (const route of routesToTry) {
+  for (const route of routes) {
     try {
-      console.log(`🔍 Trying route: ${route}`);
-      const res = await apiCall(route);
-      const data = await handleResponse(res);
-      console.log(`✅ Success with route: ${route}`);
-      return data;
-    } catch (error) {
-      console.log(`❌ Failed route: ${route} - ${error.message}`);
+      return await handleResponse(await apiCall(route));
+    } catch {
+      continue;
     }
   }
-
-  throw new Error("Complaint not found - all routes failed");
+  throw new Error("Complaint not found");
 }
 
-// ✅ FIXED: Update complaint STATUS (resolve, reject, start work)
-export async function updateComplaintStatus(
-  id,
-  status,
-  adminRemarks,
-  assignedTo = null
-) {
+export async function updateComplaintStatus(id, status, adminRemarks, assignedTo = null) {
   const body = { status };
   if (adminRemarks) body.adminRemarks = adminRemarks;
   if (assignedTo) body.assignedTo = assignedTo;
-
-  const routesToTry = [
+  const routes = [
     `${API_BASE}/complaints/admin/${id}/status`,
     `${API_BASE}/admin/complaints/${id}/status`,
   ];
-
-  for (const route of routesToTry) {
+  for (const route of routes) {
     try {
-      console.log(`🔍 Trying status update route: ${route}`);
-      const res = await apiCall(route, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      });
-      const data = await handleResponse(res);
-      console.log(`✅ Status update success with route: ${route}`);
-      return data;
-    } catch (error) {
-      console.log(`❌ Failed route: ${route} - ${error.message}`);
+      return await handleResponse(
+        await apiCall(route, { method: "PUT", body: JSON.stringify(body) })
+      );
+    } catch {
+      continue;
     }
   }
-
-  throw new Error("Failed to update status - all routes failed");
+  throw new Error("Failed to update status");
 }
 
-// ✅ FIXED: Update complaint DETAILS (edit title, description, etc.)
 export async function updateComplaint(id, updates) {
   if (updates && Object.keys(updates).length === 1 && updates.status) {
     return updateComplaintStatus(id, updates.status);
   }
-
-  const routesToTry = [
+  const routes = [
     `${API_BASE}/complaints/admin/${id}`,
     `${API_BASE}/admin/complaints/${id}`,
     `${API_BASE}/complaints/${id}`,
   ];
-
-  for (const route of routesToTry) {
+  for (const route of routes) {
     try {
-      console.log(`🔍 Trying edit route: ${route}`);
-      const res = await apiCall(route, {
-        method: "PUT",
-        body: JSON.stringify(updates),
-      });
-      const data = await handleResponse(res);
-      console.log(`✅ Edit success with route: ${route}`);
-      return data;
-    } catch (error) {
-      console.log(`❌ Failed route: ${route} - ${error.message}`);
+      return await handleResponse(
+        await apiCall(route, { method: "PUT", body: JSON.stringify(updates) })
+      );
+    } catch {
+      continue;
     }
   }
-
-  throw new Error("Failed to update complaint - all routes failed");
+  throw new Error("Failed to update complaint");
 }
 
 export async function markComplaintAsRead(id) {
-  const res = await apiCall(`${API_BASE}/complaints/admin/${id}/read`, {
+  const response = await apiCall(`${API_BASE}/complaints/admin/${id}/read`, {
     method: "PATCH",
   });
-  return handleResponse(res);
+  return handleResponse(response);
 }
 
-// Profile
 export async function getProfile() {
-  const res = await apiCall(`${API_BASE}/profile`);
-  return handleResponse(res);
+  return handleResponse(await apiCall(`${API_BASE}/profile`));
 }
 
 export async function updateProfile(data) {
-  const res = await apiCall(`${API_BASE}/profile`, {
-    method: "PUT",
-    body: JSON.stringify(data),
-  });
-  return handleResponse(res);
+  return handleResponse(
+    await apiCall(`${API_BASE}/profile`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    })
+  );
 }
 
-// ✅ IMPORTANT: changePassword now uses POST and simple args
 export async function changePassword(currentPassword, newPassword) {
-  const res = await apiCall(`${API_BASE}/auth/change-password`, {
-    method: "POST",
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
-  return handleResponse(res);
+  return handleResponse(
+    await apiCall(`${API_BASE}/auth/change-password`, {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    })
+  );
 }
 
-// Departments
 export async function getDepartments() {
   try {
-    const res = await apiCall(`${API_BASE}/departments`);
-    return handleResponse(res);
+    return await handleResponse(await apiCall(`${API_BASE}/departments`));
   } catch {
     return [];
   }
 }
 
-// Admin logs
 export async function getAllLogs() {
-  const res = await apiCall(`${API_BASE}/admin/logs`);
-  return handleResponse(res);
+  return handleResponse(await apiCall(`${API_BASE}/admin/logs`));
+}
+
+export async function fetchAttachment(path) {
+  const response = await apiFetch(new URL(path, window.location.origin));
+  if (!response.ok) throw new Error("Unable to fetch attachment");
+  return response.blob();
 }
 
 export async function logout() {
-  logoutAdmin();
+  return logoutSession();
 }
 
 const api = {

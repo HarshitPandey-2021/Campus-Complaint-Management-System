@@ -5,10 +5,13 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "create-admin": "node scripts/createAdmin.js",
+    "report:duplicate-complaint-ids": "node scripts/reportDuplicateComplaintIds.js",
+    "migrate:attachments": "node scripts/migrateAttachments.js",
+    "test": "node --test"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   },
   "keywords": [],
   "author": "",
@@ -16,19 +19,18 @@
   "description": "Backend for Campus Complaint Management System",
   "type": "commonjs",
   "dependencies": {
-    "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.2",
     "cloudinary": "^2.8.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
     "express-validator": "^7.3.0",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^6.20.0",
-    "mongoose": "^8.19.2",
+    "mongodb": "^7.10.0",
     "multer": "^2.0.2",
-    "nodemailer": "^8.0.1"
+    "nodemailer": "^10.6.6"
   },
   "devDependencies": {
     "nodemon": "^3.1.11"

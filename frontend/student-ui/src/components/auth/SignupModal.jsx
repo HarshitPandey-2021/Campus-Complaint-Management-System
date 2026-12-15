@@ -1,8 +1,6 @@
 import React, { useState } from "react";
 
 export default function SignupModal({ isOpen, onClose }) {
-  if (!isOpen) return null;
-
   const [form, setForm] = useState({
     name: "",
     roll: "",
@@ -15,6 +13,8 @@ export default function SignupModal({ isOpen, onClose }) {
     pwd.length >= 8 && /[A-Z]/.test(pwd) && /[0-9]/.test(pwd);
 
   const passwordValid = validatePassword(form.password);
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 flex items-center justify-center bg-white/60 backdrop-blur-sm z-[999] animate-fadeIn">

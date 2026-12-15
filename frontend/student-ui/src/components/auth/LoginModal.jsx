@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 
 export default function LoginModal({ isOpen, onClose, onSignupOpen }) {
-  if (!isOpen) return null;
-
   const [form, setForm] = useState({
     email: "",
     password: "",
   });
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 flex items-center justify-center 

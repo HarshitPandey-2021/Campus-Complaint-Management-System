@@ -1,8 +1,13 @@
 // src/services/complaintService.js
 import api from "./api";
 
-export const getAllComplaints = async () => {
-  const { data } = await api.get("/complaints");
+export const getAllComplaints = async (options = {}) => {
+  const { data } = await api.get("/complaints", {
+    params: {
+      page: options.page || 1,
+      limit: options.limit || 20,
+    },
+  });
   return data;
 };
 
