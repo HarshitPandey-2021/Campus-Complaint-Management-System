@@ -3,10 +3,12 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
-import { getComplaintById } from '../api'
+import { getComplaintById, fetchComplaintPdf } from '../api'
 import Loading from '../components/common/Loading'
 import ImageLightbox from '../components/user/ImageLightbox'
+import PrivateImage from '../components/user/PrivateImage'
 import ComplaintTimeline from '../components/user/ComplaintTimeline'
+import { useToast } from '../hooks/useToast'
 import {
   RiArrowLeftLine, RiDownloadLine, RiEditLine, RiErrorWarningLine,
   RiMapPinLine, RiTimeLine, RiFlagLine, RiUserLine, RiCalendarLine,
@@ -16,6 +18,7 @@ import {
 const ComplaintDetails = () => {
   const { id } = useParams()
   const navigate = useNavigate()
+  const { error: showError } = useToast()
   useAuth();
 
   const [loading, setLoading] = useState(true)
@@ -26,8 +29,7 @@ const ComplaintDetails = () => {
   useEffect(() => {
     const fetchComplaint = async () => {
       setLoading(true)
-      const token = localStorage.getItem('token')
-      const data = await getComplaintById(id, token)
+      const data = await getComplaintById(id)
       setComplaint(data)
       setLoading(false)
     }
@@ -37,6 +39,20 @@ const ComplaintDetails = () => {
   const openLightbox = (index) => {
     setLightboxIndex(index)
     setLightboxOpen(true)
+  }
+
+  const downloadPdf = async () => {
+    try {
+      const blob = await fetchComplaintPdf(complaint.pdfDocument)
+      const objectUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = `complaint-${complaint.complaintId || complaint._id}.pdf`
+      link.click()
+      URL.revokeObjectURL(objectUrl)
+    } catch (error) {
+      showError(error.message || 'PDF download failed')
+    }
   }
 
   const canEdit = complaint?.status === 'Pending' && !complaint?.assignedTo
@@ -212,7 +228,7 @@ const ComplaintDetails = () => {
                     </h3>
                     <div className="grid grid-cols-3 gap-3">
                       {complaint.images.map((url, i) => (
-                        <img
+                        <PrivateImage
                           key={i}
                           src={url}
                           alt={`Attachment ${i + 1}`}
@@ -225,20 +241,19 @@ const ComplaintDetails = () => {
                 )}
 
                 {/* ✅ FIXED: PDF Download - check both pdfDocument and verificationDocument */}
-                {(complaint.pdfDocument || complaint.verificationDocument) && (
+                {complaint.pdfDocument && (
                   <div>
                     <h3 className="text-sm font-semibold text-gray-500 dark:text-gray-400 mb-3">
                       Verification Document
                     </h3>
-                    <a
-                      href={complaint.pdfDocument || complaint.verificationDocument}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={downloadPdf}
                       className="inline-flex items-center gap-2 px-4 py-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg border border-red-200 dark:border-red-700 hover:bg-red-100 dark:hover:bg-red-900/50 transition-all font-semibold"
                     >
                       <RiDownloadLine className="h-5 w-5" />
                       Download PDF Document
-                    </a>
+                    </button>
                   </div>
                 )}
               </div>

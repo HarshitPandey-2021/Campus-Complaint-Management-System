@@ -7,6 +7,7 @@ import Badge from "../components/common/Badge";
 import Loading from "../components/common/Loading";
 import useCountUp from "../hooks/useCountUp";
 import { getMyComplaints, getMyStats } from "../api";
+import PrivateImage from "../components/user/PrivateImage";
 import {
   RiFileListLine,
   RiTimeLine,
@@ -43,23 +44,11 @@ const Dashboard = () => {
     const fetchData = async () => {
       try {
         setLoading(true);
-        const token = localStorage.getItem("token");
+        const complaintsResponse = await getMyComplaints({ page: 1, limit: 5 });
+        const userStats = await getMyStats();
 
-        if (!token) {
-          window.location.href =
-            (import.meta.env.VITE_ADMIN_APP_URL || "http://localhost:5174") +
-            "/login";
-          return;
-        }
-
-        const complaints = await getMyComplaints(token);
-        const userStats = await getMyStats(token);
-
-        if (Array.isArray(complaints)) {
-          const sorted = [...complaints].sort((a, b) => 
-            new Date(b.createdAt || b.submittedAt) - new Date(a.createdAt || a.submittedAt)
-          );
-          setRecentComplaints(sorted.slice(0, 5));
+        if (Array.isArray(complaintsResponse?.items)) {
+          setRecentComplaints(complaintsResponse.items);
         }
 
         if (userStats) {
@@ -321,7 +310,7 @@ const Dashboard = () => {
                     {/* Thumbnail */}
                     <div className="flex-shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800 flex items-center justify-center">
                       {hasImage ? (
-                        <img
+                        <PrivateImage
                           src={complaint.images[0]}
                           alt=""
                           className="w-full h-full object-cover"
