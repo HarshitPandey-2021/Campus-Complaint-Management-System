@@ -7,16 +7,19 @@ const storage = multer.memoryStorage();
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024, files: 6 },
+  limits: { fileSize: 2 * 1024 * 1024, files: 4 },
   fileFilter: (req, file, cb) => {
     if (file.fieldname === "images") {
-      if (file.mimetype.startsWith("image/")) cb(null, true);
-      else cb(new Error("Only image files allowed"), false);
+      if (["image/jpeg", "image/png", "image/gif", "image/webp"].includes(file.mimetype)) {
+        cb(null, true);
+      } else {
+        cb(new multer.MulterError("LIMIT_UNEXPECTED_FILE", file.fieldname));
+      }
     } else if (file.fieldname === "pdfDocument") {
       if (file.mimetype === "application/pdf") cb(null, true);
-      else cb(new Error("Only PDF files allowed"), false);
+      else cb(new multer.MulterError("LIMIT_UNEXPECTED_FILE", file.fieldname));
     } else {
-      cb(null, true);
+      cb(new multer.MulterError("LIMIT_UNEXPECTED_FILE", file.fieldname));
     }
   },
 });
