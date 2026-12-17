@@ -108,17 +108,35 @@ const getPriorityClass = (priority) => {
 /**
  * Lazy-load SheetJS XLSX from CDN
  */
-const ensureXLSX = () =>
-  new Promise((resolve, reject) => {
-    if (typeof XLSX !== "undefined") return resolve();
+let xlsxLoading;
+const ensureXLSX = () => {
+  if (typeof XLSX !== "undefined") return Promise.resolve();
+  if (xlsxLoading) return xlsxLoading;
+
+  xlsxLoading = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src =
       "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
-    script.onload = () => resolve();
-    script.onerror = () =>
-      reject(new Error("Failed to load XLSX library from CDN"));
+    script.integrity =
+      "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw";
+    script.crossOrigin = "anonymous";
+    script.referrerPolicy = "no-referrer";
+    script.onload = () => {
+      if (typeof XLSX === "undefined") {
+        reject(new Error("XLSX library loaded without exposing its API"));
+        return;
+      }
+      resolve();
+    };
+    script.onerror = () => reject(new Error("Failed to load XLSX library"));
     document.head.appendChild(script);
+  }).catch((error) => {
+    xlsxLoading = undefined;
+    throw error;
   });
+
+  return xlsxLoading;
+};
 
 /**
  * Export complaints to Excel with proper column spacing
@@ -126,8 +144,7 @@ const ensureXLSX = () =>
  */
 export const exportToExcel = async (complaints, filename = null) => {
   if (!Array.isArray(complaints) || complaints.length === 0) {
-    alert("❌ No complaints to export");
-    return;
+    throw new Error("No complaints to export");
   }
 
   await ensureXLSX();
@@ -245,8 +262,7 @@ export const exportToExcel = async (complaints, filename = null) => {
 
 export const exportLogsToExcel = async (logs, filename = null) => {
   if (!Array.isArray(logs) || logs.length === 0) {
-    alert("❌ No logs to export");
-    return;
+    throw new Error("No activity logs to export");
   }
 
   await ensureXLSX();
@@ -360,8 +376,7 @@ export const exportLogsToExcel = async (logs, filename = null) => {
 
 export const exportToPrint = (complaints) => {
   if (!Array.isArray(complaints) || complaints.length === 0) {
-    alert("❌ No complaints to print");
-    return;
+    throw new Error("No complaints to print");
   }
 
   const now = new Date();
@@ -783,10 +798,7 @@ export const exportToPrint = (complaints) => {
 
   const printWindow = window.open("", "_blank", "width=1200,height=800");
   if (!printWindow) {
-    alert(
-      "Popup blocked! Please allow popups for this site to print reports."
-    );
-    return;
+    throw new Error("The print preview was blocked. Allow popups and try again.");
   }
 
   printWindow.document.write(htmlContent);

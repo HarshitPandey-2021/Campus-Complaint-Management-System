@@ -21,6 +21,7 @@ import {
   RiBookOpenLine,
 } from "react-icons/ri";
 import PasswordInput from "../components/common/PasswordInput";
+import ConfirmDialog from "../components/common/ConfirmDialog";
 import { getMyStats, updateProfile, changePassword } from "../api";
 
 const PASSWORD_HINT =
@@ -58,6 +59,8 @@ const Profile = () => {
 
   const [loading, setLoading] = useState(true);
   const [saveLoading, setSaveLoading] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const [stats, setStats] = useState({
     total: 0,
@@ -133,10 +136,14 @@ const Profile = () => {
     initProfile();
   }, [user, navigate, error]);
 
-  const handleLogout = () => {
-    if (window.confirm("Are you sure you want to logout?")) {
-      logout();
-      success("Logged out successfully!");
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      error("Unable to log out. Please try again.");
+      setLoggingOut(false);
+      setConfirmLogout(false);
     }
   };
 
@@ -358,12 +365,21 @@ const Profile = () => {
               </div>
 
               <button
-                onClick={handleLogout}
+                onClick={() => setConfirmLogout(true)}
                 className="w-full mt-6 flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-red-500 to-red-600 text-white font-semibold rounded-xl hover:from-red-600 hover:to-red-700 focus:ring-2 focus:ring-red-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-all shadow-lg hover:shadow-xl active:scale-[0.98]"
               >
                 <RiLogoutBoxRLine className="h-5 w-5" />
                 <span>Sign Out</span>
               </button>
+              <ConfirmDialog
+                isOpen={confirmLogout}
+                title="Log out?"
+                message="You will need to sign in again to access your account."
+                confirmLabel="Log out"
+                isLoading={loggingOut}
+                onCancel={() => setConfirmLogout(false)}
+                onConfirm={handleLogout}
+              />
             </div>
           </div>
 

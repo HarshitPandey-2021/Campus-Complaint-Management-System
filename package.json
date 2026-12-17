@@ -1,5 +1,5 @@
 {
-  "dependencies": {
-    "xlsx": "^0.18.5"
+  "scripts": {
+    "build": "npm run build --prefix admin && npm run build --prefix frontend/student-ui && npm run build --prefix user-portal"
   }
 }

@@ -136,8 +136,7 @@ export const getLogStatistics = (logsInput = null) => {
 export const exportLogsToCSV = (logs = null) => {
   const logsToExport = logs || getAllLogs();
   if (!logsToExport.length) {
-    alert("No logs to export");
-    return;
+    throw new Error("No activity logs to export");
   }
 
   const headers = ["Timestamp", "Type", "Admin Name", "Admin Email", "Details", "URL"];

@@ -15,8 +15,9 @@ import {
 } from "react-icons/ri";
 
 import Badge from "./Badge";
-import { updateComplaint } from "../api";
-import { getAdminToken } from "../utils/tokenUtils";
+import { fetchAttachment, updateComplaint } from "../api";
+import PrivateImage from "./PrivateImage";
+import { useToast } from "../hooks/useToast";
 
 const ComplaintDetails = ({ 
   complaint, 
@@ -31,6 +32,7 @@ const ComplaintDetails = ({
   const [adminRemarks, setAdminRemarks] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedImage, setSelectedImage] = useState(null);
+  const { error: showError, warning } = useToast();
 
   // ✅ Edit mode states
   const [editMode, setEditMode] = useState(isEditMode);
@@ -40,13 +42,6 @@ const ComplaintDetails = ({
     category: "",
     priority: "",
     location: "",
-  });
-
-  console.log("🔍 ComplaintDetails render:", {
-    complaint: complaint?._id,
-    isOpen,
-    editMode,
-    status: complaint?.status,
   });
 
   // Initialize edit data when complaint changes
@@ -132,19 +127,17 @@ const ComplaintDetails = ({
   const handleSaveEdit = async () => {
     // Validation
     if (!editedData.title.trim()) {
-      alert("Title is required!");
+      warning("Title is required.");
       return;
     }
     if (!editedData.description.trim()) {
-      alert("Description is required!");
+      warning("Description is required.");
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      const token = getAdminToken() || localStorage.getItem("token");
-      
       const updateData = {
         title: editedData.title,
         subject: editedData.title, // Keep both for compatibility
@@ -154,9 +147,7 @@ const ComplaintDetails = ({
         location: editedData.location,
       };
 
-      await updateComplaint(complaint._id, updateData, token);
-      
-      console.log("✅ Complaint updated successfully");
+      await updateComplaint(complaint._id, updateData);
       
       setEditMode(false);
       
@@ -167,8 +158,7 @@ const ComplaintDetails = ({
       
       onClose();
     } catch (error) {
-      console.error("❌ Error updating complaint:", error);
-      alert(`❌ Failed to update complaint: ${error.message}`);
+      showError(error.message || "Failed to update complaint.");
     } finally {
       setIsSubmitting(false);
     }
@@ -189,25 +179,22 @@ const ComplaintDetails = ({
 
   // Handle status change actions
   const handleActionClick = (action) => {
-    console.log("🎬 Action clicked:", action);
     setActionType(action);
     setShowConfirmation(true);
   };
 
   // Confirm status change
-  const handleConfirmAction = () => {
+  const handleConfirmAction = async () => {
     if (
       (actionType === "resolve" || actionType === "reject") &&
       !adminRemarks.trim()
     ) {
-      alert("Please provide admin remarks for this action.");
+      warning("Please provide admin remarks for this action.");
       return;
     }
 
-    console.log("✅ Confirming action:", actionType, "for complaint:", complaint._id);
     setIsSubmitting(true);
-
-    setTimeout(() => {
+    try {
       const newStatus =
         actionType === "start"
           ? "In Progress"
@@ -215,17 +202,20 @@ const ComplaintDetails = ({
           ? "Resolved"
           : "Rejected";
 
-      console.log("📤 Calling onStatusUpdate with:", {
-        id: complaint._id,
+      const succeeded = await onStatusUpdate(
+        complaint._id,
         newStatus,
-        remarks: adminRemarks,
-      });
-
-      onStatusUpdate(complaint._id, newStatus, adminRemarks);
+        adminRemarks
+      );
+      if (succeeded) {
+        setShowConfirmation(false);
+        onClose();
+      }
+    } catch (error) {
+      showError(error.message || "Unable to update complaint status.");
+    } finally {
       setIsSubmitting(false);
-      setShowConfirmation(false);
-      onClose();
-    }, 800);
+    }
   };
 
   const handleCancelAction = () => {
@@ -236,7 +226,18 @@ const ComplaintDetails = ({
 
   const handlePdfView = () => {
     if (complaint.pdfDocument) {
-      window.open(complaint.pdfDocument, "_blank");
+      const pdfWindow = window.open("about:blank", "_blank");
+      fetchAttachment(complaint.pdfDocument)
+        .then((blob) => {
+          const objectUrl = URL.createObjectURL(blob);
+          if (pdfWindow) pdfWindow.location.href = objectUrl;
+          else window.location.href = objectUrl;
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+        })
+        .catch((error) => {
+          pdfWindow?.close();
+          showError(error.message || "Unable to open this PDF.");
+        });
     }
   };
 
@@ -244,8 +245,7 @@ const ComplaintDetails = ({
     if (!complaint.pdfDocument) return;
 
     try {
-      const response = await fetch(complaint.pdfDocument);
-      const blob = await response.blob();
+      const blob = await fetchAttachment(complaint.pdfDocument);
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -255,8 +255,7 @@ const ComplaintDetails = ({
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      console.error("PDF download error:", err);
-      alert("Failed to download PDF");
+      showError(err.message || "Failed to download PDF.");
     }
   };
 
@@ -429,7 +428,7 @@ const ComplaintDetails = ({
                       onClick={() => setSelectedImage(imgUrl)}
                       className="relative aspect-square rounded-lg overflow-hidden border-2 border-gray-200 dark:border-gray-700 hover:border-indigo-500 dark:hover:border-indigo-400 transition-all cursor-pointer group"
                     >
-                      <img
+                      <PrivateImage
                         src={imgUrl}
                         alt={`Complaint image ${idx + 1}`}
                         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
@@ -698,7 +697,7 @@ const ComplaintDetails = ({
           >
             <RiCloseLine className="h-8 w-8 text-white" />
           </button>
-          <img
+          <PrivateImage
             src={selectedImage}
             alt="Full size"
             className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"

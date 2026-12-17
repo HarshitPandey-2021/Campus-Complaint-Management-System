@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { RiImageLine } from 'react-icons/ri';
 import ImageLightbox from './ImageLightbox';
+import PrivateImage from './PrivateImage';
 
 export default function ImageGallery({ images, compact = false }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -24,7 +25,7 @@ export default function ImageGallery({ images, compact = false }) {
   if (compact) {
     return (
       <div className="relative inline-block">
-        <img
+        <PrivateImage
           src={images[0]}
           alt="Complaint"
           className="w-12 h-12 object-cover rounded cursor-pointer hover:opacity-80 transition"
@@ -60,7 +61,7 @@ export default function ImageGallery({ images, compact = false }) {
             className="relative group cursor-pointer overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-700"
             onClick={() => openLightbox(index)}
           >
-            <img
+            <PrivateImage
               src={image}
               alt={`Issue ${index + 1}`}
               className="w-full h-32 md:h-40 object-cover transition-transform group-hover:scale-110"

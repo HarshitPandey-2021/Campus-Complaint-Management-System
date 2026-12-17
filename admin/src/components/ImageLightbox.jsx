@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { RiCloseLine, RiArrowLeftLine, RiArrowRightLine, RiDownloadLine } from 'react-icons/ri';
+import PrivateImage from './PrivateImage';
+import { fetchAttachment } from '../api';
 
 export default function ImageLightbox({ images, initialIndex = 0, onClose }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
@@ -30,13 +32,16 @@ export default function ImageLightbox({ images, initialIndex = 0, onClose }) {
     setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
+    const blob = await fetchAttachment(images[currentIndex]);
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = images[currentIndex];
+    link.href = objectUrl;
     link.download = `complaint-image-${currentIndex + 1}.jpg`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
   };
 
   if (!images || images.length === 0) return null;
@@ -79,7 +84,7 @@ export default function ImageLightbox({ images, initialIndex = 0, onClose }) {
 
       {/* Main Image */}
       <div className="relative max-w-7xl max-h-screen px-4 md:px-16">
-        <img
+        <PrivateImage
           src={images[currentIndex]}
           alt={`Image ${currentIndex + 1}`}
           className="max-w-full max-h-screen object-contain rounded-lg shadow-2xl"
@@ -111,7 +116,7 @@ export default function ImageLightbox({ images, initialIndex = 0, onClose }) {
                   : 'opacity-60 hover:opacity-100'
               } transition-all`}
             >
-              <img
+              <PrivateImage
                 src={img}
                 alt={`Thumbnail ${index + 1}`}
                 className="w-16 h-16 object-cover rounded"

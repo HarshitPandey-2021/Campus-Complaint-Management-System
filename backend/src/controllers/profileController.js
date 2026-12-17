@@ -2,6 +2,7 @@
 
 const { ObjectId } = require("mongodb");
 const { toObjectId } = require("../utils/toObjectId");
+const { buildProfileStatsPipeline } = require("../utils/complaintStatsPipelines");
 
 function getCollections(req) {
   return req.app.locals.collections;
@@ -18,7 +19,7 @@ async function getProfile(req, res) {
     if (!user) return res.status(404).json({ message: "Not found" });
     res.json(user);
   } catch (e) {
-    console.error("Profile fetch error:", e);
+    console.error("Profile fetch error:", e.name || "Error");
     res.status(500).json({ message: "Internal server error" });
   }
 }
@@ -28,8 +29,19 @@ async function updateProfile(req, res) {
   try {
     const { Users } = getCollections(req);
     const allowedFields = {};
-    if ("name" in req.body) allowedFields.name = req.body.name;
-    if ("phone" in req.body) allowedFields.phone = req.body.phone;
+    const body = req.body || {};
+    if ("name" in body) {
+      if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 100) {
+        return res.status(400).json({ message: "Invalid name" });
+      }
+      allowedFields.name = body.name.trim();
+    }
+    if ("phone" in body) {
+      if (typeof body.phone !== "string" || body.phone.length > 40) {
+        return res.status(400).json({ message: "Invalid phone number" });
+      }
+      allowedFields.phone = body.phone.trim();
+    }
     allowedFields.updatedAt = new Date();
 
     await Users.updateOne(
@@ -39,7 +51,7 @@ async function updateProfile(req, res) {
 
     res.json({ message: "Profile updated" });
   } catch (e) {
-    console.error("Profile update error:", e);
+    console.error("Profile update error:", e.name || "Error");
     res.status(500).json({ message: "Internal server error" });
   }
 }
@@ -48,26 +60,15 @@ async function updateProfile(req, res) {
 async function getProfileStats(req, res) {
   try {
     const { Complaints } = getCollections(req);
-    const total = await Complaints.countDocuments({
-      userId: req.user.userId,
+    const [stats = {}] = await Complaints.aggregate(
+      buildProfileStatsPipeline(req.user.userId)
+    ).toArray();
+    res.json({
+      total: stats.total || 0,
+      pending: stats.pending || 0,
+      inProgress: stats.inProgress || 0,
+      resolved: stats.resolved || 0,
     });
-
-    const pending = await Complaints.countDocuments({
-      userId: req.user.userId,
-      status: "Pending",
-    });
-
-    const inProgress = await Complaints.countDocuments({
-      userId: req.user.userId,
-      status: "In Progress",
-    });
-
-    const resolved = await Complaints.countDocuments({
-      userId: req.user.userId,
-      status: "Resolved",
-    });
-
-    res.json({ total, pending, inProgress, resolved });
   } catch {
     res.status(500).json({ message: "Failed to fetch stats" });
   }

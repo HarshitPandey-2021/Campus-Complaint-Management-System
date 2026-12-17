@@ -20,7 +20,7 @@ async function getAdminLogs(req, res) {
     // Send logs to client
     res.status(200).json(logs);
   } catch (error) {
-    console.error("Get admin logs error:", error);
+    console.error("Get admin logs error:", error.name || "Error");
     res.status(500).json({ message: "Internal server error" });
   }
 }

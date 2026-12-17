@@ -1,23 +1,21 @@
 // src/components/user/PDFUpload.jsx
 import React, { useRef } from 'react';
 import { RiFileAddLine, RiFilePdfLine, RiCloseLine } from 'react-icons/ri';
+import { useToast } from '../../hooks/useToast';
+import { getPdfValidationError } from '../../utils/imageCompression';
 
 const PDFUpload = ({ pdf, setPdf }) => {
   const fileInputRef = useRef(null);
+  const { error: showError } = useToast();
 
   const handlePdfChange = (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
 
-    // Validate type
-    if (file.type !== 'application/pdf') {
-      alert('Only PDF files are allowed');
-      return;
-    }
-
-    // Validate size (5MB max)
-    if (file.size > 5 * 1024 * 1024) {
-      alert('PDF file must not exceed 5MB');
+    const validationError = getPdfValidationError(file);
+    if (validationError) {
+      showError(validationError);
       return;
     }
 
@@ -43,7 +41,7 @@ const PDFUpload = ({ pdf, setPdf }) => {
         Upload Verification Document (Optional)
       </label>
       <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-        PDF only • Max 5MB
+        PDF only • Max 2 MB
       </p>
 
       {!pdf ? (
