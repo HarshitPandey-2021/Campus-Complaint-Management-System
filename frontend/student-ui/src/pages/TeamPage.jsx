@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "../components/common/NavBar";
+import Navbar from "../components/common/Navbar";
 import { Reveal } from "../components/common/motion";
 
 const team = [
